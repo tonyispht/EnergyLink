@@ -12,7 +12,8 @@ body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none
 h2, h3, b, .btn, #main, .chip, #level { font-family: Orbitron, Rajdhani, sans-serif; font-weight: 600; letter-spacing: .03em; }
 .glass { background: linear-gradient(150deg, rgba(61,245,255,.14), rgba(12,18,40,.78) 40%, rgba(255,79,216,.12)); border: 1px solid rgba(61,245,255,.35); border-radius: 16px; box-shadow: 0 0 18px rgba(61,245,255,.18), inset 0 0 22px rgba(61,245,255,.07); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
 .hud { position: fixed; left: 0; right: 0; z-index: 2; pointer-events: none; }
-.hud > *, .hud button { pointer-events: auto; }
+/* Only real controls take touches, so pinching and tapping work right up to their edges. */
+.hud button, #linkbar { pointer-events: auto; }
 .top { top: 0; display: flex; justify-content: space-between; gap: 8px; padding: calc(env(safe-area-inset-top) + 8px) 8px 0; }
 .who { padding: 8px 12px; min-width: 180px; }
 .line { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
@@ -58,7 +59,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .target b { display: block; font-size: 12px; }
 .target.blocked { border-color: rgba(255,79,109,.6); background: rgba(255,79,109,.1); opacity: .75; }
 #toast { position: fixed; z-index: 6; left: 50%; top: calc(env(safe-area-inset-top) + 112px); transform: translate(-50%, -12px); width: max-content; max-width: calc(100vw - 24px); padding: 10px 16px; border-radius: 14px; background: rgba(9,14,32,.94); border: 1px solid var(--cyan); box-shadow: 0 0 20px rgba(61,245,255,.35); text-align: center; font-weight: 700; opacity: 0; pointer-events: none; transition: .25s; }
-#toast.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+#toast.show { opacity: 1; transform: translate(-50%, 0); }
+#toast.show.alert { pointer-events: auto; } /* the only message you can tap */
 #toast.bad { border-color: var(--red); box-shadow: 0 0 20px rgba(255,79,109,.4); }
 #toast.good { border-color: var(--lime); box-shadow: 0 0 20px rgba(182,255,92,.35); }
 #toast.alert { border-color: var(--pink); box-shadow: 0 0 24px rgba(255,79,216,.6); animation: blink 1s 3; }
@@ -110,6 +112,7 @@ input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--cyan); fle
 #celebrate i { position: absolute; top: 50%; left: 50%; width: 7px; height: 7px; border-radius: 50%; background: var(--cyan); box-shadow: 0 0 10px var(--cyan); opacity: 0; animation: spray 1.6s ease-out var(--t) infinite; }
 #celebrate i:nth-of-type(2n) { background: var(--pink); box-shadow: 0 0 10px var(--pink); }
 .maplibregl-ctrl-bottom-left { z-index: 2; bottom: env(safe-area-inset-bottom); }
+.maplibregl-ctrl-bottom-left .maplibregl-ctrl { pointer-events: none; }
 .maplibregl-ctrl-attrib { background: rgba(7,11,24,.7) !important; font: 500 10px/1.4 system-ui, sans-serif; }
 .maplibregl-ctrl-attrib, .maplibregl-ctrl-attrib a { color: #9bbdd0 !important; }
 .lowfx .glass, .lowfx #scrim { -webkit-backdrop-filter: none; backdrop-filter: none; }
