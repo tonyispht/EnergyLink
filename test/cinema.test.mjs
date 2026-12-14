@@ -21,12 +21,13 @@ test('the camera chases the link, shows the whole field, and returns at the zoom
   const map = fakeMap(a, 17.3);
   const cinema = createCinema(map, el, { sfx, buzz() {}, burst() {} });
   let widest = null;
-  const jump = map.jumpTo;
-  map.jumpTo = (o) => {
-    jump(o);
-    if (cinema.scene?.fill > 0.5 && cinema.scene.fill < 1) widest = [a, b, third].map((p) => map.project([p.lng, p.lat]));
-  };
+  // The camera holds still while the field fills, so sample the screen on a timer.
+  const watch = setInterval(() => {
+    if (cinema.scene?.fill > 0 && cinema.scene.fill < 1) widest = [a, b, third].map((p) => map.project([p.lng, p.lat]));
+  }, 20);
   await cinema.play({ from: a, to: b, fields: [[a, b, third]], home: () => a });
+  clearInterval(watch);
+  assert.ok(widest, 'saw the field filling');
   assert.equal(map.getZoom(), 17.3);
   assert.ok(Math.abs(map.getCenter().lng - a.lng) < 1e-9 && Math.abs(map.getCenter().lat - a.lat) < 1e-9);
   assert.ok(map.trail.some((t) => Math.abs(t.lng - b.lng) < 1e-6), 'went to the other ball');
