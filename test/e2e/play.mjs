@@ -39,7 +39,7 @@ const north = (m) => ({ latitude: home.lat + m / 111195, longitude: home.lng, ac
 const east = (m, n = 0) => ({ latitude: home.lat + n / 111195, longitude: home.lng + m / (111195 * Math.cos(home.lat * Math.PI / 180)), accuracy: 8 });
 
 async function phone(name) {
-  const context = await browser.newContext({ viewport: { width: 390, height: 780 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, geolocation: north(0), permissions: ['geolocation'] });
+  const context = await browser.newContext({ viewport: { width: 390, height: 780 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, geolocation: north(0), permissions: ['geolocation', 'notifications'] });
   // The sandbox browser cannot use the outbound proxy, so fetch outside map data with curl.
   await context.route('https://tiles.openfreemap.org/**', (route) => {
     if (blockOpenFreeMap) return route.abort();
@@ -47,6 +47,8 @@ async function phone(name) {
       err ? route.abort() : route.fulfill({ body: out, headers: { 'access-control-allow-origin': '*' }, contentType: route.request().url().endsWith('.pbf') ? 'application/x-protobuf' : 'application/json' }));
   });
   await context.addInitScript((api) => localStorage.setItem('el-apiOverride', JSON.stringify(api)), API);
+  // The headless browser always reports notifications as blocked; pretend nobody has been asked yet.
+  await context.addInitScript(() => Object.defineProperty(Notification, 'permission', { get: () => 'default' }));
   const page = await context.newPage();
   page.on('pageerror', (e) => problems.push(`${name}: ${e.message}`));
   page.on('console', (m) => { if (m.type() === 'error' && !/openfreemap|ERR_FAILED|404/.test(m.text())) problems.push(`${name} console: ${m.text()}`); });
@@ -78,6 +80,7 @@ try {
   const ann = await phone('Ann');
   await shot(ann, '01-daily');
   await ann.page.getByRole('button', { name: 'Collect' }).click();
+  await ann.page.getByRole('button', { name: 'Not now' }).click();
   await ann.page.waitForFunction(() => !document.querySelector('#main').disabled);
   await ann.page.waitForTimeout(6000);
   step(`signed up; map source: ${await ann.page.locator('#chip-map').textContent()}`);
@@ -118,7 +121,7 @@ try {
 
   await ann.page.locator('#shop').click(); await shot(ann, '06-shop'); await ann.page.locator('#panel .x').click();
   await ann.page.locator('#mine').click(); await ann.page.getByText('Your balls (3)').waitFor(); await ann.page.locator('#panel .x').click();
-  await ann.page.locator('#menu').click(); await shot(ann, '07-settings');
+  await ann.page.locator('#menu').click(); await ann.page.waitForTimeout(1500); await shot(ann, '07-settings');
   await ann.page.getByText('Developer mode').click();
   await ann.page.getByText('Developer', { exact: true }).waitFor();
   for (const source of ['pmtiles', 'grid']) {
@@ -139,6 +142,7 @@ try {
 
   const bob = await phone('Bob');
   await bob.page.getByRole('button', { name: 'Collect' }).click();
+  await bob.page.getByRole('button', { name: 'Not now' }).click();
   await moveTo(bob, north(0));
   await bob.page.waitForFunction(() => document.querySelector('#main-label').textContent === 'DEACTIVATE');
   await shot(bob, '09-rival');

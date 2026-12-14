@@ -354,7 +354,7 @@ function showAlert(a) {
 function flyTo(p) {
   state.follow = false;
   $('#recenter').hidden = false;
-  map.easeTo({ center: [p.lng, p.lat], zoom: 16 });
+  map.easeTo({ essential: true, center: [p.lng, p.lat], zoom: 16 });
   scheduleSync(700);
 }
 
@@ -362,14 +362,28 @@ function flyTo(p) {
 async function claimDaily() {
   const r = await api('daily');
   setMe(r.me);
-  if (!r.claimed) return;
+  if (!r.claimed) return false;
   sfx.reward();
   openPanel('Daily signal', [
     el('p', { class: 'big' }, '+1 deactivation orb', r.tokens ? el('em', {}, ` and +${r.tokens} tokens!`) : null),
     el('ol', { class: 'track' }, Array.from({ length: RULES.TRACK_LENGTH }, (_, i) => el('li', { class: i + 1 < r.slot ? 'done' : i + 1 === r.slot ? 'done now' : '' },
       el('span', {}, String(i + 1)), el('small', {}, i === 6 ? '100 ◈' : '◉')))),
     el('p', { class: 'dim' }, 'Seven login days fill the track. Missed days never reset it.'),
-    button('Collect', closePanel, 'primary')
+    button('Collect', () => { closePanel(); offerAlerts(); }, 'primary')
+  ], { sticky: true });
+  return true;
+}
+
+/** Asks once. Notifications need a tap, and on iPhone the game has to be on the Home Screen first. */
+function offerAlerts() {
+  if (store.get('askedAlerts', false) || state.pushOn) return;
+  if (isIos() && !isStandalone()) { store.set('askedAlerts', true); return showInstall(); }
+  if (!pushSupported() || Notification.permission === 'denied') return;
+  store.set('askedAlerts', true);
+  openPanel('Nearby alerts', [
+    el('p', {}, 'Get told the moment someone charges an energy ball within 1 mile, even when the game is closed.'),
+    button('Turn notifications on', async () => { closePanel(); await togglePush(); }, 'primary'),
+    button('Not now', closePanel, 'ghost')
   ]);
 }
 
@@ -547,7 +561,7 @@ async function enter() {
   // Re-register quietly in case the browser changed the subscription.
   if (state.pushOn && Notification.permission === 'granted') enablePush(state.vapid).catch(() => {});
   if (!geoStarted && !geo.sim) startGeo();
-  await claimDaily();
+  if (!(await claimDaily())) offerAlerts();
   refreshHud();
   sync();
 }
@@ -556,12 +570,12 @@ async function enter() {
 onPosition(() => {
   if (geo.pos) {
     base.setPosition(geo.pos);
-    if (state.follow) map.easeTo({ center: [geo.pos.lng, geo.pos.lat], duration: 600 });
+    if (state.follow) map.easeTo({ essential: true, center: [geo.pos.lng, geo.pos.lat], duration: 600 });
     if (!geoStarted) { geoStarted = true; map.jumpTo({ center: [geo.pos.lng, geo.pos.lat], zoom: 16.3 }); scheduleSync(300); }
   }
   refreshHud();
 });
-$('#recenter').onclick = () => { sfx.tap(); state.follow = true; $('#recenter').hidden = true; if (geo.pos) map.easeTo({ center: [geo.pos.lng, geo.pos.lat], zoom: 16.3 }); scheduleSync(700); };
+$('#recenter').onclick = () => { sfx.tap(); state.follow = true; $('#recenter').hidden = true; if (geo.pos) map.easeTo({ essential: true, center: [geo.pos.lng, geo.pos.lat], zoom: 16.3 }); scheduleSync(700); };
 $('#link').onclick = () => { sfx.tap(); startLinking(Number($('#link').dataset.ball)).catch(problem); };
 $('#linkcancel').onclick = () => { sfx.tap(); clearLinking(); };
 $('#shop').onclick = () => { sfx.tap(); if (state.me) showShop(); };
