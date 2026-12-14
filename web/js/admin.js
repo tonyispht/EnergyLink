@@ -34,7 +34,7 @@ async function loadStats() {
   $('#sources').replaceChildren(...(s.sources.length ? s.sources.map((x) =>
     el('li', {}, el('span', { textContent: x.name || 'Direct or unknown' }), el('span', { className: 'hint', textContent: x.n })))
     : [el('li', { className: 'hint', textContent: 'Nothing yet.' })]));
-  $('#gameinfo').textContent = `${s.game.players} players, ${s.game.balls} energy balls, ${s.game.fields} fields. Your own signed-in browser is not counted.`;
+  $('#gameinfo').textContent = `${s.game.players} ${s.game.players === 1 ? 'player' : 'players'}, ${s.game.balls} energy ${s.game.balls === 1 ? 'ball' : 'balls'}, ${s.game.fields} ${s.game.fields === 1 ? 'field' : 'fields'}. Your own signed-in browser is not counted.`;
   $('#backupState').textContent = s.backupKey ? 'A backup key is set. A backup is made every day.' : 'No backup key yet, so no backups are being made. Create one now.';
   $('#phone').checked = s.visitPush && !!(await currentSubscription());
 }

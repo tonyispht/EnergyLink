@@ -9,7 +9,9 @@
 <link rel="icon" href="app/icon-192.png">
 <link rel="stylesheet" href="style.css">
 <style>
-  html, body { overflow: auto; height: auto; min-height: 100%; }
+  /* style.css locks the game screen; this page has to scroll like a normal one. */
+  html, body { overflow: visible; height: auto; min-height: 100%; overscroll-behavior: auto; }
+  body { -webkit-user-select: text; user-select: text; }
   main { max-width: 560px; margin: 0 auto; padding: 16px 14px 60px; display: flex; flex-direction: column; gap: 14px; }
   section { padding: 14px 16px; display: flex; flex-direction: column; gap: 9px; }
   h1 { font: 800 22px Orbitron, sans-serif; color: var(--cyan); margin: 4px 0; }
