@@ -40,3 +40,13 @@ test('cell lists cover a shape and fall back to the long bucket', () => {
   assert.ok(cellsFor([p(0, 0), p(1, 1)]).includes(cellOf(29.2805, -81.0495)));
   assert.deepEqual(cellsFor([{ lat: 20, lng: -90 }, { lat: 40, lng: -70 }]), [-1]);
 });
+
+test('ball meter: each attacker drains, each defender refills, equal numbers stand still', async () => {
+  const { drainAt } = await import('../shared/rules.js');
+  const hold = (side, from, until = 1e9) => ({ side, from, until });
+  assert.equal(drainAt(0, 0, [hold(1, 0)], 5000, 20000), 5000);
+  assert.equal(drainAt(0, 0, [hold(1, 0), hold(-1, 4000)], 60000, 20000), 4000);
+  assert.equal(drainAt(0, 0, [hold(1, 0), hold(1, 0), hold(-1, 0)], 7000, 20000), 7000);
+  assert.equal(drainAt(6000, 0, [hold(-1, 0), hold(1, 0, 2000)], 5000, 20000), 3000);
+  assert.equal(drainAt(0, 0, [hold(1, 0), hold(-1, 25000)], 90000, 20000), 20000, 'an empty ball cannot be refilled');
+});

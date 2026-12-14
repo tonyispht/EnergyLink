@@ -49,7 +49,10 @@ async function player(name) {
 // Metres north and east of a point in Ormond Beach.
 const at = (north, east, acc = 8) => ({ lat: 29.28 + north / 111195, lng: -81.06 + east / (111195 * Math.cos(29.28 * Math.PI / 180)), acc });
 const forgetWhere = () => db.prepare('DELETE FROM presence').run();            // lets a test player "travel"
-const fastForward = (ms) => db.prepare('UPDATE actions SET started_at = started_at - ?').bind(ms).run();
+const fastForward = (ms) => db.batch([
+  db.prepare('UPDATE actions SET started_at = started_at - ?').bind(ms),
+  db.prepare('UPDATE battles SET at = at - ?').bind(ms)
+]);
 
 async function hold(p, start, pos, ms, extra = {}) {
   await forgetWhere();
@@ -269,12 +272,21 @@ test('the test world is private to the owner', async () => {
   assert.equal((await ok('sync', { t: ann.token, view, sim: true })).balls.length, 0);
 });
 
-test('under attack: the owner is alerted and can recharge from anywhere', async () => {
+const view = { s: 29.27, w: -81.07, n: 29.29, e: -81.05 };
+/** Lets time pass for holds and meters, keeping every current hold in contact. */
+async function fight(ms) {
+  await db.batch([
+    db.prepare('UPDATE actions SET started_at = started_at - ?1, last_tick = ?2').bind(ms, Date.now()),
+    db.prepare('UPDATE battles SET at = at - ?1').bind(ms)
+  ]);
+}
+const near = (value, want) => assert.ok(Math.abs(value - want) < 600, `${value} is not about ${want}`);
+
+test('under attack: the owner is alerted, and holding from anywhere holds the attacker off', async () => {
   const id = await createAt(ann, at(-2000, 0));
   const ecdh = createECDH('prime256v1'); ecdh.generateKeys();
   const auth = randomBytes(16);
   await ok('push/subscribe', { t: ann.token, sub: { endpoint: 'https://fcm.googleapis.com/fcm/send/AnnPhone', keys: { p256dh: ecdh.getPublicKey('base64url'), auth: auth.toString('base64url') } } });
-  const view = { s: 29.27, w: -81.07, n: 29.29, e: -81.05 };
   assert.equal((await call('action/start', { t: ann.token, type: 'recharge', ball: id })).code, 'safe', 'nothing to fight off yet');
 
   await forgetWhere();
@@ -284,29 +296,66 @@ test('under attack: the owner is alerted and can recharge from anywhere', async 
   for (let i = 0; i < 50 && !pushes.length; i++) await new Promise((r) => setTimeout(r, 100));
   const sent = pushes.find((p) => p.url.endsWith('/AnnPhone'));
   const data = JSON.parse(ece.decrypt(sent.body, { version: 'aes128gcm', privateKey: ecdh, authSecret: auth.toString('base64url') }).toString());
-  assert.deepEqual([data.type, data.id, data.leftMs], ['attack', id, 20000]);
+  assert.deepEqual([data.type, data.id, data.full], ['attack', id, 20000]);
   assert.ok(!JSON.stringify(data).includes('Bob'), 'the alert never says who is standing there');
-
-  const seen = await ok('sync', { t: ann.token, view });
-  assert.equal(seen.attacks[0].id, id);
-  assert.ok(seen.attacks[0].leftMs > 15000);
-  assert.equal((await ok('sync', { t: ann.token, view, ver: seen.ver })).attacks.length, 1, 'also on an idle poll');
-  assert.equal((await ok('sync', { t: bob.token, view })).attacks.length, 0);
   assert.equal((await call('action/start', { t: bob.token, type: 'recharge', ball: id })).code, 'own');
 
-  // Ann is nowhere near and sends no position at all. Bob's hold is still standing.
-  await db.prepare("DELETE FROM actions WHERE type='recharge'").run();
-  const mine = await ok('action/start', { t: ann.token, type: 'recharge', ball: id });
-  assert.equal(mine.needMs, 10000);
-  assert.equal((await call('action/finish', { t: ann.token, id: mine.id })).code, 'too_soon');
-  await db.prepare("UPDATE actions SET started_at = started_at - 10000 WHERE type='recharge'").run();
-  assert.equal((await ok('action/finish', { t: ann.token, id: mine.id })).recharged, id);
+  await fight(8000);
+  const seen = await ok('sync', { t: ann.token, view });
+  near(seen.attacks[0].drained, 8000);
+  assert.equal((await ok('sync', { t: ann.token, view, ver: seen.ver })).attacks.length, 1, 'also on an idle poll');
 
-  const beaten = await call('action/finish', { t: bob.token, id: attack.id, pos: at(-2000, 0) });
-  assert.equal(beaten.code, 'recharged');
+  // Ann sends no position at all. Equal speed: the meter stands still however long both hold.
+  const mine = await ok('action/start', { t: ann.token, type: 'recharge', ball: id });
+  await fight(60000);
+  let tick = await ok('action/tick', { t: bob.token, id: attack.id, pos: at(-2000, 0) });
+  near(tick.battle.drained, 8000);
+  assert.deepEqual([tick.battle.attackers, tick.battle.defenders], [1, 1]);
+  assert.equal((await call('action/finish', { t: bob.token, id: attack.id, pos: at(-2000, 0) })).code, 'too_soon');
+
+  // The attacker gives up first.
+  await ok('action/cancel', { t: bob.token, id: attack.id });
+  assert.equal((await ok('action/tick', { t: ann.token, id: mine.id })).saved, true);
   assert.equal((await ok('me', { t: bob.token })).me.orbs, orbs, 'no orb spent');
   assert.equal((await ok('ball', { t: ann.token, id })).ball.id, id, 'the ball survives');
   assert.equal((await ok('sync', { t: ann.token, view })).attacks.length, 0);
+
+  // A fresh attack starts on a full ball. This time the owner gives up first.
+  await forgetWhere();
+  const again = await ok('action/start', { t: bob.token, type: 'destroy', ball: id, pos: at(-2000, 0) });
+  near(again.battle.drained, 0);
+  await fight(5000);
+  const held = await ok('action/start', { t: ann.token, type: 'recharge', ball: id });
+  await fight(3000);
+  await ok('action/tick', { t: bob.token, id: again.id, pos: at(-2000, 0) });
+  const back = await ok('action/tick', { t: ann.token, id: held.id });
+  near(back.battle.drained, 5000);
+  await ok('action/cancel', { t: ann.token, id: held.id });
+  await fight(15000);
+  const done = await ok('action/finish', { t: bob.token, id: again.id, pos: at(-2000, 0) });
+  assert.equal(done.destroyed, id);
+  assert.equal(done.me.orbs, orbs - 1);
+});
+
+test('two attackers outdrain one defender, and each spends an orb', async () => {
+  const id = await createAt(ann, at(-2600, 0));
+  const eve = await player_('Eve');
+  await db.prepare("UPDATE users SET orbs = 3 WHERE username='Eve'").run();
+  await forgetWhere();
+  const pos = at(-2600, 0);
+  const orbs = (await ok('me', { t: bob.token })).me.orbs;
+  const one = await ok('action/start', { t: bob.token, type: 'destroy', ball: id, pos });
+  const mine = await ok('action/start', { t: ann.token, type: 'recharge', ball: id });
+  const two = await ok('action/start', { t: eve.token, type: 'destroy', ball: id, pos });
+  assert.deepEqual([two.battle.attackers, two.battle.defenders], [2, 1]);
+  await fight(12000);
+  near((await ok('action/tick', { t: ann.token, id: mine.id })).battle.drained, 12000); // losing at one second per second
+  await fight(9000);
+  assert.equal((await ok('action/finish', { t: eve.token, id: two.id, pos })).destroyed, id);
+  assert.equal((await ok('action/tick', { t: bob.token, id: one.id, pos })).destroyed, id, 'the other attacker shares the win');
+  assert.equal((await call('action/tick', { t: ann.token, id: mine.id })).code, 'lost');
+  assert.equal((await ok('me', { t: bob.token })).me.orbs, orbs - 1);
+  assert.equal((await ok('me', { t: eve.token })).me.orbs, 2);
 });
 
 test('the owner can rehearse an attack in the test world', async () => {
@@ -319,6 +368,6 @@ test('the owner can rehearse an attack in the test world', async () => {
   const s = await ok('sync', { t: ann.token, sim: true, view: { s: 29.27, w: -81.07, n: 29.29, e: -81.01 } });
   assert.equal(s.attacks.length, 1);
   const r = await ok('action/start', { t: ann.token, sim: true, type: 'recharge', ball: s.attacks[0].id });
-  await fastForward(10000);
-  await ok('action/finish', { t: ann.token, sim: true, id: r.id });
+  await fight(5000);
+  assert.equal((await ok('action/tick', { t: ann.token, sim: true, id: r.id })).battle.attackers, 1);
 });

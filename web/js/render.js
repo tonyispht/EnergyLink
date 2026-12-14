@@ -226,7 +226,7 @@ export function createRenderer(canvas, world) {
   function hold(t, to) {
     const h = world.holding();
     if (!h) return;
-    const p = to(h.lat, h.lng), k = Math.min(1, (performance.now() - h.start) / h.ms);
+    const p = to(h.lat, h.lng), k = h.k ?? Math.min(1, (performance.now() - h.start) / h.ms);
     const filling = h.type !== 'destroy';
     const color = h.type === 'create' ? '#3df5ff' : h.type === 'recharge' ? '#b6ff5c' : '#ff4f6d';
     const r = filling ? 14 + k * 62 : 80 - k * 55;

@@ -1,7 +1,7 @@
 // Game rules and geometry shared by the server (authoritative) and the client (display only).
 export const RULES = {
   CHARGE_MS: 10_000,
-  RECHARGE_MS: 10000,          // an owner fighting off a deactivation
+  BATTLE_TICK_MS: 1200,        // contact rate while a ball is being fought over
   SPACING_M: 60.96,            // 200 ft
   REACH_M: 19.82,              // 65 ft: "at" a ball, for linking and deactivating
   WALK_AWAY_M: 25,             // moving this far from where a hold started cancels it
@@ -123,4 +123,20 @@ export function cellsFor(points, max = 120) {
 /** The calendar day ("2026-12-14") in the player's saved time zone, as decided by the server's clock. */
 export function localDay(ms, tz) {
   return new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(ms);
+}
+
+/**
+ * A ball under attack has an energy meter. `drained` counts from 0 (full) to `full` (destroyed):
+ * each attacker adds one second per second, each defender takes one back.
+ * holds: [{ side: 1 attacker | -1 defender, from, until }]
+ */
+export function drainAt(drained, at, holds, now, full) {
+  const edges = [...new Set([at, now, ...holds.flatMap((h) => [h.from, h.until])])].filter((t) => t >= at && t <= now).sort((a, b) => a - b);
+  for (let i = 1; i < edges.length; i++) {
+    if (drained >= full) return full; // once empty it stays empty
+    const a = edges[i - 1], b = edges[i];
+    const net = holds.reduce((n, h) => n + (h.from <= a && h.until >= b ? h.side : 0), 0);
+    drained = Math.max(0, drained + net * (b - a));
+  }
+  return Math.min(full, drained);
 }

@@ -113,9 +113,19 @@ function refreshHud() {
   if (geo.state === 'ok' || geo.state === 'weak') chip.textContent = `GPS ±${Math.round(geo.pos.acc * 3.28084)} ft${geo.sim ? ' (test)' : ''}`;
   else chip.textContent = { waiting: 'Finding GPS…', denied: 'Location blocked', lost: 'GPS lost', unsupported: 'No GPS' }[geo.state];
   chip.className = `chip ${geo.state}`;
-  const why = state.me ? actBlock() : '';
+  const threat = state.me && urgent();
+  const why = state.me && !threat ? actBlock() : ''; // recharging needs no GPS
   $('#hint').textContent = state.hold?.hint || why;
   if (state.hold) return;
+  if (threat) {
+    const b = $('#main');
+    b.disabled = false;
+    b.dataset.type = 'recharge'; b.dataset.ball = threat.id;
+    $('#main-label').textContent = 'RECHARGE';
+    $('#main-sub').textContent = 'hold it down';
+    $('#link').hidden = true;
+    return;
+  }
   const theirs = state.me && nearest((b) => b.owner !== state.me.id);
   const mine = state.me && nearest((b) => b.owner === state.me.id);
   const main = $('#main'), label = $('#main-label'), sub = $('#main-sub');
@@ -144,6 +154,7 @@ async function keepAwake(on) {
 
 async function startHold() {
   if (state.hold || !state.me) return;
+  if ($('#main').dataset.type === 'recharge') return startRecharge(Number($('#main').dataset.ball));
   const why = actBlock();
   if (why) return problem({ message: why });
   const type = $('#main').dataset.type, ball = Number($('#main').dataset.ball) || undefined;
@@ -163,12 +174,10 @@ async function startHold() {
     if (type === 'destroy') h.hint = 'Hold still… the owner has been alerted.';
     if (state.hold !== h) return void api('action/cancel', { id: r.id }).catch(() => {});
     Object.assign(h, { id: r.id, ms: r.needMs, start: performance.now() });
+    if (r.battle) takeMeter(h, r.battle);
     if (r.blockers) state.blockers = r.blockers;
     h.stop = chargeHum(r.needMs / 1000, type === 'create' ? 90 : 500, type === 'create' ? 720 : 70);
-    h.ticker = setInterval(async () => {
-      try { await api('action/tick', { id: h.id, pos: geo.pos }); }
-      catch (e) { if (e.code !== 'offline' && state.hold === h) endHold(e.message); }
-    }, RULES.TICK_MS);
+    startTicking(h);
     animateHold(h);
   } catch (e) {
     if (state.hold !== h) return;
@@ -177,14 +186,71 @@ async function startHold() {
   }
 }
 
+/* A fought-over ball: the meter runs at (attackers - defenders) seconds per second between updates. */
+const takeMeter = (h, battle) => { h.meter = { ...battle, at: performance.now() }; };
+const drainedNow = (m) => Math.min(m.full, Math.max(0, m.drained + (performance.now() - m.at) * (m.attackers - m.defenders)));
+
+function startTicking(h) {
+  h.ticker = setInterval(async () => {
+    try {
+      const r = await api('action/tick', { id: h.id, pos: geo.pos });
+      if (state.hold !== h) return;
+      if (r.destroyed) return ballDown(h, r); // a teammate finished it
+      if (r.saved) return ballSaved(h);
+      if (r.battle) takeMeter(h, r.battle);
+    } catch (e) {
+      if (e.code === 'offline' || state.hold !== h) return;
+      if (e.code === 'lost') state.attacks.delete(h.ball);
+      endHold(e.message);
+    }
+  }, h.type === 'create' ? RULES.TICK_MS : RULES.BATTLE_TICK_MS);
+}
+
+function ballDown(h, r) {
+  sfx.destroy(); buzz([200, 60, 200]);
+  renderer.burst(h.lat, h.lng, '#ff4f6d', 90, 1.4);
+  toast('Energy ball deactivated.', 'good');
+  setMe(r.me);
+  resetHold(h);
+  state.ver = '';
+  sync();
+}
+
+function ballSaved(h) {
+  sfx.create(); buzz([80, 40, 80, 40, 240]);
+  renderer.burst(h.lat, h.lng, '#b6ff5c', 90, 1.4);
+  state.attacks.delete(h.ball);
+  toast('They gave up. Your ball is saved.', 'good');
+  resetHold(h);
+}
+
 function animateHold(h) {
-  if (state.hold !== h) return;
-  const k = (performance.now() - h.start) / h.ms;
-  $('#main').style.setProperty('--k', Math.min(1, k));
-  $('#main-sub').textContent = `${Math.max(0, (h.ms * (1 - k)) / 1000).toFixed(1)}s`;
-  if (h.type === 'recharge') paintAttack();
+  if (state.hold !== h || h.finishing) return;
+  let k;
+  if (h.meter) {
+    const m = h.meter, d = drainedNow(m), net = m.attackers - m.defenders;
+    if (h.type === 'destroy') {
+      k = d / m.full;
+      h.hint = m.defenders ? (net > 0 ? 'The owner is recharging, but you are winning.' : 'The owner is holding you off. Don’t let go.')
+        : m.attackers > 1 ? `${m.attackers} players draining it.` : 'Hold still… the owner has been alerted.';
+      $('#main-sub').textContent = net > 0 ? `${((m.full - d) / net / 1000).toFixed(1)}s` : 'held off';
+    } else {
+      k = 1 - d / m.full; // the ring shows the energy left
+      h.hint = net > 0 ? `${m.attackers} players are draining it. You can’t keep up alone.` : 'Holding them off. Don’t let go.';
+      $('#main-sub').textContent = `${Math.round(k * 100)}%`;
+      const a = state.attacks.get(h.ball);
+      if (a) Object.assign(a, m, { seen: Date.now() });
+    }
+    $('#hint').textContent = h.hint;
+  } else {
+    k = h.type === 'recharge' ? 0 : (performance.now() - h.start) / h.ms;
+    if (h.type !== 'recharge') $('#main-sub').textContent = `${Math.max(0, (h.ms * (1 - k)) / 1000).toFixed(1)}s`;
+  }
+  h.k = Math.min(1, Math.max(0, k));
+  $('#main').style.setProperty('--k', h.k);
   if (h.from && geo.pos && distanceM(h.from, geo.pos) > RULES.WALK_AWAY_M && geo.pos.acc <= RULES.MAX_ACCURACY_M) return endHold('You walked away.');
-  if (k >= 1.02) return finishHold(h);
+  if (h.type === 'destroy' && h.meter && k >= 1) return finishHold(h);
+  if (h.type === 'create' && k >= 1.02) return finishHold(h);
   requestAnimationFrame(() => animateHold(h));
 }
 
@@ -198,24 +264,16 @@ async function finishHold(h) {
       sfx.create(); buzz([80, 50, 200]);
       renderer.burst(r.ball.lat, r.ball.lng, '#3df5ff', 90, 1.3);
       toast(testWorld ? 'Test ball placed.' : `Energy ball online. +${r.xp} XP`, 'good');
-    } else if (h.type === 'recharge') {
-      sfx.create(); buzz([80, 40, 80, 40, 240]);
-      renderer.burst(h.lat, h.lng, '#b6ff5c', 90, 1.4);
-      state.attacks.delete(h.ball);
-      toast('Recharged. The attack failed.', 'good');
-    } else {
-      sfx.destroy(); buzz([200, 60, 200]);
-      renderer.burst(h.lat, h.lng, '#ff4f6d', 90, 1.4);
-      toast('Energy ball deactivated.', 'good');
-    }
+    } else return ballDown(h, r);
     setMe(r.me);
     resetHold(h);
     state.ver = '';
     sync();
   } catch (e) {
-    if (e.code === 'too_soon' && e.data.needMs) { // a link was added while holding
-      h.ms += e.data.needMs + 300; h.finishing = false;
-      h.ticker = setInterval(() => api('action/tick', { id: h.id, pos: geo.pos }).catch(() => {}), RULES.TICK_MS);
+    if (e.code === 'too_soon' && (e.data.battle || e.data.needMs)) { // the owner fought back, or time was short
+      if (e.data.battle) takeMeter(h, e.data.battle); else h.ms += e.data.needMs + 300;
+      h.finishing = false;
+      startTicking(h);
       return animateHold(h);
     }
     endHold(e.message);
@@ -228,11 +286,7 @@ function resetHold(h) {
   if (state.hold !== h) return;
   state.hold = null;
   state.blockers = null;
-  if (h.type === 'recharge') {
-    // Give the burst a moment, then take the camera back to where it was.
-    if (h.follow && geo.pos) setTimeout(() => { state.follow = true; $('#recenter').hidden = true; map.easeTo({ essential: true, center: [geo.pos.lng, geo.pos.lat], zoom: h.zoom }); }, 900);
-    setTimeout(paintAttack);
-  }
+  if (h.type === 'recharge') setTimeout(paintAttack);
   $('#main').classList.remove('holding');
   $('#main').style.setProperty('--k', 0);
   keepAwake(false);
@@ -248,15 +302,20 @@ function endHold(message) {
 
 const main = $('#main');
 main.addEventListener('pointerdown', (e) => { e.preventDefault(); try { main.setPointerCapture(e.pointerId); } catch {} startHold(); });
-for (const type of ['pointerup', 'pointercancel']) main.addEventListener(type, () => { if (state.hold && !state.hold.auto && !state.hold.finishing) endHold(); });
+for (const type of ['pointerup', 'pointercancel']) main.addEventListener(type, () => { if (state.hold && !state.hold.finishing) endHold(); });
 main.addEventListener('keydown', (e) => { if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) { e.preventDefault(); startHold(); } });
-main.addEventListener('keyup', (e) => { if ((e.key === ' ' || e.key === 'Enter') && !state.hold?.auto) endHold(); });
+main.addEventListener('keyup', (e) => { if (e.key === ' ' || e.key === 'Enter') endHold(); });
 main.addEventListener('contextmenu', (e) => e.preventDefault());
 
 /* ---------- defending ---------- */
-function underAttack({ id, lat, lng, leftMs }) {
+/** The attacked ball with the least time left. */
+function urgent() {
+  return [...state.attacks.values()].sort((a, b) => (a.full - drainedNow(a)) - (b.full - drainedNow(b)))[0];
+}
+
+function underAttack({ id, lat, lng, drained, full, attackers, defenders }) {
   const known = state.attacks.get(id);
-  state.attacks.set(id, { id, lat, lng, ends: Date.now() + leftMs, seen: Date.now() });
+  state.attacks.set(id, { id, lat, lng, drained, full, attackers, defenders, at: performance.now(), seen: Date.now() });
   // Alarm once per attack, not on every update about it.
   if (!known) { sfx.attack(); buzz([300, 100, 300, 100, 300]); }
   paintAttack();
@@ -270,62 +329,65 @@ function setAttacks(list) {
   paintAttack();
 }
 
+let cameraBack = null, alarmed = false;
 function paintAttack() {
   const box = $('#attack'), h = state.hold?.type === 'recharge' ? state.hold : null;
-  for (const [id, a] of state.attacks) if (Date.now() > a.ends + 3000) state.attacks.delete(id);
-  const next = [...state.attacks.values()].sort((a, b) => a.ends - b.ends)[0];
-  box.hidden = !next && !h;
+  for (const [id, a] of state.attacks) if (Date.now() - a.seen > 30_000) state.attacks.delete(id);
+  const next = h ? state.attacks.get(h.ball) : urgent();
+  box.hidden = !next;
   box.classList.toggle('charging', !!h);
-  if (box.hidden) return;
-  const left = next ? Math.max(0, Math.ceil((next.ends - Date.now()) / 1000)) : 0;
-  const k = h ? Math.min(1, (performance.now() - h.start) / h.ms) : 0;
-  $('#attack-title').textContent = h ? 'Recharging your ball' : state.attacks.size > 1 ? `${state.attacks.size} of your balls are under attack` : 'Your ball is under attack';
-  $('#attack-time').textContent = h ? `${Math.ceil((h.ms * (1 - k)) / 1000)} s to go. Keep the game open.`
-    : `${left} s left${geo.pos && next ? ` · ${formatDistance(distanceM(geo.pos, next))} away` : ''}`;
-  $('#attack-go').textContent = h ? 'Cancel' : 'RECHARGE';
-  $('#attack-bar').style.width = `${k * 100}%`;
+  if (next) {
+    const d = drainedNow(next), net = next.attackers - next.defenders, energy = Math.round(100 * (1 - d / next.full));
+    const left = net > 0 ? `${Math.ceil((next.full - d) / net / 1000)} s left` : 'held';
+    $('#attack-title').textContent = state.attacks.size > 1 ? `${state.attacks.size} of your balls are under attack`
+      : next.attackers > 1 ? `${next.attackers} players are draining your ball` : 'Your ball is under attack';
+    $('#attack-time').textContent = `${energy}% energy · ${left}${!h && state.hold ? ' · let go, then hold RECHARGE' : geo.pos ? ` · ${formatDistance(distanceM(geo.pos, next))} away` : ''}`;
+    $('#attack-bar').style.width = `${energy}%`;
+  }
+  // The button changes when an attack starts or ends.
+  if (!!next !== alarmed) {
+    alarmed = !!next;
+    refreshHud();
+    if (!next && cameraBack && geo.pos) { // done defending: take the camera back to where it was
+      const zoom = cameraBack.zoom;
+      state.follow = true; $('#recenter').hidden = true;
+      setTimeout(() => map.easeTo({ essential: true, center: [geo.pos.lng, geo.pos.lat], zoom }), 900);
+    }
+    if (!next) cameraBack = null;
+  }
 }
-setInterval(() => { if (state.attacks.size) paintAttack(); }, 250);
+setInterval(() => { if (state.attacks.size || alarmed) paintAttack(); }, 250);
 
+/** Runs only while the button is held down; letting go cancels it. */
 async function startRecharge(id) {
-  if (!state.me || state.hold?.type === 'recharge') return;
+  if (!state.me || state.hold) return;
   if (state.linking) cinema.skip();
-  endHold();
   clearLinking();
   closePanel();
-  const h = state.hold = { type: 'recharge', ball: id, auto: true, start: performance.now(), ms: RULES.RECHARGE_MS, hint: 'Recharging…', follow: state.follow, zoom: map.getZoom() };
+  const known = state.attacks.get(id);
+  if (!known) return refreshHud();
+  const h = state.hold = { type: 'recharge', ball: id, lat: known.lat, lng: known.lng, start: performance.now(), ms: known.full, hint: 'Holding them off…' };
+  if (state.follow) cameraBack = { zoom: map.getZoom() };
+  state.follow = false;
+  map.easeTo({ essential: true, center: [known.lng, known.lat], duration: 700 });
+  $('#main').classList.add('holding');
+  keepAwake(true);
+  buzz(30);
+  refreshHud();
+  animateHold(h);
   try {
-    const at = state.attacks.get(id) || (await api('ball', { id })).ball;
     const r = await api('action/start', { type: 'recharge', ball: id });
     if (state.hold !== h) return void api('action/cancel', { id: r.id }).catch(() => {});
-    Object.assign(h, { id: r.id, ms: r.needMs, lat: at.lat, lng: at.lng, start: performance.now() });
-    state.follow = false;
-    map.easeTo({ essential: true, center: [at.lng, at.lat], duration: 700 });
-    $('#main-label').textContent = 'RECHARGING';
-    $('#main').classList.add('holding');
-    $('#hint').textContent = h.hint;
-    keepAwake(true);
-    h.stop = chargeHum(r.needMs / 1000, 140, 900);
-    h.ticker = setInterval(async () => {
-      try { await api('action/tick', { id: h.id }); }
-      catch (e) { if (e.code !== 'offline' && state.hold === h) endHold(e.message); }
-    }, RULES.TICK_MS);
-    animateHold(h);
+    h.id = r.id;
+    takeMeter(h, r.battle);
+    h.stop = chargeHum(r.battle.full / 1000, 140, 900);
+    startTicking(h);
   } catch (e) {
     if (e.code === 'safe' || e.code === 'gone') state.attacks.delete(id);
     if (state.hold === h) endHold(e.message);
   }
 }
-$('#attack-go').onclick = () => {
-  sfx.tap();
-  if (state.hold?.type === 'recharge') return endHold();
-  const next = [...state.attacks.values()].sort((a, b) => a.ends - b.ends)[0];
-  if (next) startRecharge(next.id);
-};
-$('#attack-show').onclick = () => {
-  const next = [...state.attacks.values()].sort((a, b) => a.ends - b.ends)[0];
-  if (next && !state.hold) flyTo(next);
-};
+$('#attack').onclick = () => { const next = urgent(); if (next && !state.hold) flyTo(next); };
 
 /* ---------- linking ---------- */
 function clearLinking() {
@@ -429,7 +491,7 @@ let syncTimer, syncing = false, failures = 0;
 function scheduleSync(ms) {
   clearTimeout(syncTimer);
   // With push on, an alert wakes the game at once, so it can poll half as often.
-  syncTimer = setTimeout(sync, ms ?? (failures ? Math.min(60_000, 5000 * 2 ** failures) : state.pushOn ? 10_000 : 5000));
+  syncTimer = setTimeout(sync, ms ?? (failures ? Math.min(60_000, 5000 * 2 ** failures) : state.attacks.size ? 2500 : state.pushOn ? 10_000 : 5000));
 }
 async function sync() {
   if (!session || !state.me || document.hidden) return;
@@ -595,7 +657,7 @@ async function showSettings() {
       state.me.owner ? [
         toggle('Private test world (fake location)', testWorld, (v) => { closePanel(); setTest(v); }),
         testWorld ? button('Place a rival ball here', async () => { await api('admin/dummy', { pos: geo.pos }); state.ver = ''; closePanel(); sync(); }) : null,
-        testWorld ? button('Pretend a rival attacks my newest ball', async () => { await api('admin/dummy-attack'); closePanel(); sync(); }) : null,
+        testWorld ? button('Pretend a rival attacks my newest ball (30 s)', async () => { await api('admin/dummy-attack'); closePanel(); sync(); }) : null,
         testWorld ? button('Clear the test world', async () => { await api('admin/reset-test'); state.ver = ''; closePanel(); sync(); }) : null
       ] : null) : null,
     state.me.owner ? el('a', { class: 'btn', href: 'admin.html' }, 'Owner page') : null,
@@ -610,7 +672,8 @@ function showHelp() {
       'Stand at one of your balls and press LINK. Links can never cross another link.',
       'Three balls linked to each other make a field.',
       'Stand on a rival ball and hold DEACTIVATE. It takes 20 s, plus 5 s per link, and one orb.',
-      'If a rival starts on your ball you are alerted. Press RECHARGE from anywhere: if it finishes first (10 s), the attack fails.',
+      'If a rival starts on your ball you are alerted. Hold RECHARGE from anywhere. It refills as fast as one rival drains, so whoever lets go first loses.',
+      'Gang up: every extra player draining a ball outruns its owner. Each one spends an orb if it goes down.',
       'Log in daily for an orb. Seven login days earn 100 tokens for new looks.'].map((t) => el('li', {}, t))));
 }
 
@@ -678,15 +741,6 @@ async function enter() {
   if (!(await claimDaily())) offerAlerts();
   refreshHud();
   sync();
-  openedFromAlert();
-}
-
-/** Opened by tapping an attack notification: go straight to it. */
-function openedFromAlert() {
-  const params = new URLSearchParams(location.search);
-  const recharge = Number(params.get('recharge'));
-  if (params.has('recharge') || params.has('attack')) history.replaceState(null, '', location.pathname);
-  if (recharge) startRecharge(recharge);
 }
 
 /* ---------- wiring ---------- */
@@ -718,10 +772,9 @@ document.addEventListener('visibilitychange', () => {
 navigator.serviceWorker?.register('sw.js').catch((e) => console.warn('No service worker', e));
 navigator.serviceWorker?.addEventListener('message', (e) => {
   const d = e.data || {};
-  if (d.type === 'attack' || d.type === 'recharge') {
+  if (d.type === 'attack') {
     if (testWorld && !d.test) setTest(false);
-    if (d.type === 'recharge') startRecharge(d.id);
-    else if (!!d.test === testWorld) underAttack(d);
+    if (!!d.test === testWorld) underAttack(d);
     scheduleSync(100);
     return;
   }
