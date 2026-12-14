@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>EnergyLink</title>
+<meta name="description" content="Charge energy balls where you stand, link them and claim your ground. A real-world GPS game.">
+<meta name="theme-color" content="#070b18">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="app/icon-192.png">
+<link rel="apple-touch-icon" href="app/apple-touch-icon.png">
+<link rel="stylesheet" href="vendor/maplibre-gl.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="map" role="application" aria-label="Game map"></div>
+<canvas id="fx" aria-hidden="true"></canvas>
+
+<div class="hud top">
+  <div class="glass who">
+    <div class="line"><b id="name">EnergyLink</b><span id="level">LV 1</span></div>
+    <div class="bar"><i id="xpbar"></i></div>
+    <small id="xptext">0 / 250 XP</small>
+  </div>
+  <div class="glass wallet">
+    <span title="Deactivation orbs">◉ <b id="orbs">0</b></span>
+    <span title="Tokens">◈ <b id="tokens">0</b></span>
+  </div>
+</div>
+<div class="chips">
+  <span class="chip waiting" id="chip-gps">Finding GPS…</span>
+  <span class="chip" id="chip-map">Map</span>
+  <span class="chip test">TEST WORLD</span>
+</div>
+
+<div id="toast" role="status" aria-live="polite"></div>
+
+<div class="hud bottom">
+  <div id="linkbar" class="glass" hidden>
+    <div class="line"><b>Link to which ball?</b><button class="x" id="linkcancel" aria-label="Cancel linking">✕</button></div>
+    <div id="linklist"></div>
+  </div>
+  <p id="hint"></p>
+  <div class="controls">
+    <div class="side">
+      <button class="round" id="menu" aria-label="Settings">☰</button>
+      <button class="round" id="full" aria-label="Fullscreen">⛶</button>
+    </div>
+    <div class="center">
+      <button id="link" class="pill" hidden>⟋ LINK</button>
+      <button id="main" data-type="create" disabled><span id="main-label">CHARGE</span><small id="main-sub">hold 10s</small></button>
+    </div>
+    <div class="side">
+      <button class="round" id="shop" aria-label="Shop">◈</button>
+      <button class="round" id="mine" aria-label="My energy balls">◎</button>
+    </div>
+  </div>
+</div>
+<button class="round" id="recenter" aria-label="Centre on me" hidden>➤</button>
+
+<div id="scrim" hidden><div id="panel" class="glass" role="dialog" aria-modal="true"></div></div>
+<div id="celebrate" hidden></div>
+<script type="module" src="main.js"></script>
+</body>
+</html>

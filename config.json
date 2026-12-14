@@ -1,0 +1,18 @@
+{
+  "apiBase": ["https://energylink.tonyispht.workers.dev"],
+  "siteOrigin": "https://tonyispht.github.io",
+  "sitePath": "/EnergyLink/",
+  "rpId": "tonyispht.github.io",
+  "rpName": "EnergyLink",
+  "map": {
+    "openfreemapTiles": "https://tiles.openfreemap.org/planet",
+    "pmtilesPath": "map/home.pmtiles",
+    "protomapsBuilds": "https://build.protomaps.com",
+    "loadTimeoutMs": 9000,
+    "home": { "name": "Ormond Beach, Florida", "lat": 29.2858, "lng": -81.0559, "radiusMiles": 30, "maxzoom": 15 }
+  },
+  "push": {
+    "subject": "https://github.com/tonyispht/EnergyLink",
+    "allowedHosts": ["fcm.googleapis.com", "push.apple.com", "push.services.mozilla.com", "notify.windows.com"]
+  }
+}

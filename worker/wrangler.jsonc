@@ -1,0 +1,12 @@
+{
+  "name": "energylink",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "d1_databases": [{ "binding": "DB", "database_name": "energylink-db", "database_id": "d2303ba2-7bf4-47bf-af54-54b341f643b9", "migrations_dir": "migrations" }],
+  "services": [{ "binding": "SELF", "service": "energylink" }],
+  "triggers": { "crons": ["17 * * * *"] },
+  "observability": { "enabled": true }
+}

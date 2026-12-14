@@ -1,0 +1,83 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: '23 7 2 * *' # monthly: refresh the backup map
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+env:
+  CLOUDFLARE_ACCOUNT_ID: d4834a6826b3a353878bc2a9079389fa # an identifier, not a secret
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm test
+
+  worker:
+    needs: test
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - name: Update the database
+        run: npx wrangler d1 migrations apply energylink-db --remote -c worker/wrangler.jsonc
+      - name: Deploy the Worker
+        run: |
+          if ! npx wrangler deploy -c worker/wrangler.jsonc; then
+            # A Worker cannot bind to itself before it exists, so the very first deploy goes without that binding.
+            sed '/"services"/d' worker/wrangler.jsonc > worker/wrangler.first.jsonc
+            npx wrangler deploy -c worker/wrangler.first.jsonc
+            npx wrangler deploy -c worker/wrangler.jsonc
+          fi
+
+  site:
+    needs: worker
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run build
+      - id: month
+        run: echo "m=$(date -u +%Y%m)" >> "$GITHUB_OUTPUT"
+      - id: map
+        uses: actions/cache@v6
+        with:
+          path: .map
+          key: map-${{ hashFiles('config.json', 'scripts/extract-map.sh') }}-${{ steps.month.outputs.m }}
+          restore-keys: map-${{ hashFiles('config.json', 'scripts/extract-map.sh') }}-
+      - name: Build the backup map
+        if: steps.map.outputs.cache-hit != 'true'
+        continue-on-error: true # without it the game still has two other map sources
+        run: ./scripts/extract-map.sh .map/home.pmtiles
+      - name: Add the backup map to the site
+        run: |
+          if [ -f .map/home.pmtiles ]; then mkdir -p dist/map && cp .map/home.pmtiles dist/map/; else echo "::warning::No backup map this time"; fi
+      - uses: actions/upload-pages-artifact@v5
+        with: { path: dist }
+      - id: pages
+        uses: actions/deploy-pages@v5

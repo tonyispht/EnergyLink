@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.test-build/
+.wrangler/
+*.pmtiles
+.map/
+worker/wrangler.first.jsonc

@@ -1,0 +1,36 @@
+{
+  "name": "energylink",
+  "version": "1.0.0",
+  "description": "A real-world GPS web game. Under construction.",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "build": "node scripts/build.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tonyispht/energylink.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/tonyispht/energylink/issues"
+  },
+  "homepage": "https://github.com/tonyispht/energylink#readme",
+  "devDependencies": {
+    "@fontsource/orbitron": "^5.3.1",
+    "@fontsource/rajdhani": "^5.3.1",
+    "@protomaps/basemaps": "^5.7.2",
+    "@simplewebauthn/browser": "^14.2.0",
+    "@simplewebauthn/server": "^14.2.0",
+    "esbuild": "^0.28.2",
+    "http_ece": "^1.2.2",
+    "maplibre-gl": "^6.22.0",
+    "miniflare4": "npm:miniflare@^4.20260730.0",
+    "playwright": "^1.66.0",
+    "pmtiles": "^4.5.0",
+    "wrangler": "^4.173.1"
+  },
+  "private": true,
+  "type": "module"
+}

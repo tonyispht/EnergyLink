@@ -1,0 +1,56 @@
+name: Backup
+
+# This repository is public: the dump is encrypted before upload and nothing from it is ever printed.
+on:
+  schedule:
+    - cron: '41 8 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+env:
+  CLOUDFLARE_ACCOUNT_ID: d4834a6826b3a353878bc2a9079389fa
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - name: Read the backup public key
+        id: key
+        run: |
+          npx wrangler d1 execute energylink-db --remote --json -c worker/wrangler.jsonc \
+            --command "SELECT v FROM meta WHERE k = 'backup_key'" > "$RUNNER_TEMP/key.json"
+          node -e 'const r = require(process.argv[1]); process.stdout.write(r[0]?.results?.[0]?.v || "")' "$RUNNER_TEMP/key.json" > "$RUNNER_TEMP/key.b64"
+          if [ -s "$RUNNER_TEMP/key.b64" ]; then echo "ready=yes" >> "$GITHUB_OUTPUT"
+          else echo "::warning::No backup key yet. Create one on the owner page."; fi
+      - name: Export and encrypt
+        if: steps.key.outputs.ready == 'yes'
+        run: |
+          # Wrangler prints a download link for the raw dump, so its output never reaches the log.
+          if ! npx wrangler d1 export energylink-db --remote -c worker/wrangler.jsonc --output "$RUNNER_TEMP/dump.sql" > /dev/null 2>&1; then
+            echo "Export failed"; exit 1
+          fi
+          node scripts/encrypt-backup.mjs "$RUNNER_TEMP/dump.sql" "$RUNNER_TEMP/key.b64" "$RUNNER_TEMP/energylink-$(date -u +%F).elb"
+          rm "$RUNNER_TEMP/dump.sql"
+      - uses: actions/upload-artifact@v7
+        if: steps.key.outputs.ready == 'yes'
+        with:
+          name: energylink-backup-${{ github.run_id }}
+          path: ${{ runner.temp }}/*.elb
+          retention-days: 90
+          if-no-files-found: error
+      # GitHub switches schedules off in quiet public repos; re-enabling them keeps them running.
+      - name: Keep schedules alive
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for f in backup.yml deploy.yml; do gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/$f/enable" || true; done

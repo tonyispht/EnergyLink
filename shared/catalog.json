@@ -1,0 +1,20 @@
+{
+  "icons": [
+    { "id": "core",    "name": "Core",       "price": 0,   "file": "core.svg" },
+    { "id": "prism",   "name": "Prism",      "price": 100, "file": "prism.svg" },
+    { "id": "comet",   "name": "Comet",      "price": 150, "file": "comet.svg" },
+    { "id": "eye",     "name": "Watcher",    "price": 200, "file": "eye.svg" },
+    { "id": "phoenix", "name": "Phoenix",    "price": 300, "file": "phoenix.svg" },
+    { "id": "crown",   "name": "Crown",      "price": 500, "file": "crown.svg" }
+  ],
+  "styles": [
+    { "id": "neon",  "name": "Neon Night",  "price": 0,
+      "colors": { "bg": "#070b18", "land": "#0a1022", "water": "#04233f", "park": "#08231f", "building": "#101a36", "road": "#1b6f9e", "roadMajor": "#25d0ff", "path": "#7a4dd6", "rail": "#5a3a8a", "label": "#a9ecff", "halo": "#050813", "grid": "#14406a" } },
+    { "id": "synth", "name": "Synthwave",   "price": 200,
+      "colors": { "bg": "#140720", "land": "#1a0a2a", "water": "#1c1256", "park": "#22103a", "building": "#2a1040", "road": "#a9309a", "roadMajor": "#ff4fd8", "path": "#ff9b54", "rail": "#6b2f6f", "label": "#ffd0f4", "halo": "#140720", "grid": "#5b1f6e" } },
+    { "id": "matrix", "name": "Phosphor",   "price": 200,
+      "colors": { "bg": "#020a05", "land": "#041108", "water": "#03231c", "park": "#072510", "building": "#08200f", "road": "#14803c", "roadMajor": "#3dff86", "path": "#9adf3a", "rail": "#1f5c30", "label": "#bbffd0", "halo": "#020a05", "grid": "#10592a" } },
+    { "id": "ember", "name": "Ember Grid",  "price": 350,
+      "colors": { "bg": "#120805", "land": "#180b07", "water": "#1d1430", "park": "#1d1a0a", "building": "#27130c", "road": "#a44a18", "roadMajor": "#ffa23a", "path": "#ffd84a", "rail": "#6e3418", "label": "#ffe0c2", "halo": "#120805", "grid": "#5e2a10" } }
+  ]
+}

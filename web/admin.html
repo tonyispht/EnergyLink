@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>EnergyLink owner page</title>
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#070b18">
+<link rel="icon" href="app/icon-192.png">
+<link rel="stylesheet" href="style.css">
+<style>
+  html, body { overflow: auto; height: auto; min-height: 100%; }
+  main { max-width: 560px; margin: 0 auto; padding: 16px 14px 60px; display: flex; flex-direction: column; gap: 14px; }
+  section { padding: 14px 16px; display: flex; flex-direction: column; gap: 9px; }
+  h1 { font: 800 22px Orbitron, sans-serif; color: var(--cyan); margin: 4px 0; }
+  h2 { font-size: 14px; margin: 0; color: var(--cyan); }
+  dl { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin: 0; }
+  dl div { border: 1px solid rgba(61,245,255,.25); border-radius: 12px; padding: 8px 10px; }
+  dt, .hint { color: var(--dim); font-size: 14px; }
+  dd { margin: 0; }
+  dd.n { font: 600 26px Orbitron, sans-serif; }
+  #bars { display: flex; gap: 3px; align-items: flex-end; height: 130px; }
+  #bars > div { flex: 1; display: flex; flex-direction: column; align-items: center; height: 100%; font-size: 11px; }
+  #bars b { flex: 1; width: 100%; display: flex; align-items: flex-end; }
+  #bars i { display: block; width: 100%; min-height: 1px; background: linear-gradient(var(--pink), var(--cyan)); border-radius: 4px 4px 0 0; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { display: flex; justify-content: space-between; gap: 10px; padding: 3px 0; }
+  p { margin: 0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>EnergyLink owner</h1>
+  <p id="message" role="status">Loading</p>
+  <section class="glass" id="login" hidden>
+    <p>Sign in with the passkey of the owner account (the first account made).</p>
+    <button class="btn primary" id="signin">Sign in with passkey</button>
+    <a class="btn ghost" href="./">Back to the game</a>
+  </section>
+  <div id="panelbody" hidden style="display:contents">
+    <section class="glass">
+      <h2>Visitors</h2>
+      <dl id="tiles"></dl>
+      <div id="bars" role="img"></div>
+      <h2>Latest</h2><ul id="recent"></ul>
+      <h2>Where they came from (30 days)</h2><ul id="sources"></ul>
+      <p class="hint" id="gameinfo"></p>
+    </section>
+    <section class="glass">
+      <h2>Visitor alerts</h2>
+      <button class="btn" id="sound" aria-pressed="false">Visitor sound: off</button>
+      <label class="row"><span>Play the sound for</span><select id="soundWhen"><option value="all">every visit</option><option value="new">new visitors only</option></select></label>
+      <button class="btn ghost" id="testSound">Test the sound</button>
+      <p class="hint" id="soundNote"></p>
+      <label class="row"><span>Also notify this phone when the page is closed</span><input type="checkbox" id="phone"></label>
+    </section>
+    <section class="glass">
+      <h2>Daily backup</h2>
+      <p id="backupState" class="hint"></p>
+      <button class="btn" id="makeKey">Create backup key</button>
+      <p class="hint">The key file stays with you. Without it the backups cannot be opened. Backups are under Actions → Backup in the GitHub repo.</p>
+      <h2>Open a backup</h2>
+      <label class="hint">Backup file (.elb) <input type="file" id="backupFile"></label>
+      <label class="hint">Key file <input type="file" id="keyFile"></label>
+      <button class="btn ghost" id="decrypt">Decrypt to SQL</button>
+    </section>
+    <a class="btn" href="./">Back to the game</a>
+  </div>
+</main>
+<script type="module" src="admin.js"></script>
+</body>
+</html>
