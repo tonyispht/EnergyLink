@@ -31,6 +31,9 @@ h2, h3, b, .btn, #main, .chip, #level { font-family: Orbitron, Rajdhani, sans-se
 .chip.denied, .chip.lost, .chip.unsupported { color: var(--red); border-color: var(--red); }
 .chip.test { display: none; color: var(--pink); border-color: var(--pink); }
 body.testing .chip.test { display: inline; }
+#cinema { position: fixed; inset: 0; z-index: 4; }
+.hud, .chips, #recenter { transition: opacity .25s; }
+body.watching .hud, body.watching .chips, body.watching #recenter { opacity: 0; }
 .bottom { bottom: 0; padding: 0 10px calc(env(safe-area-inset-bottom) + 22px); }
 #hint { text-align: center; margin: 0 auto 6px; max-width: 320px; font-weight: 700; color: var(--amber); text-shadow: 0 0 6px #000, 0 0 3px #000; min-height: 1.3em; }
 .controls { display: flex; align-items: flex-end; justify-content: space-between; }

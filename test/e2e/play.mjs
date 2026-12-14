@@ -101,11 +101,16 @@ try {
   await moveTo(ann, east(200, 400));
   await hold(ann, 11500); await ann.page.mouse.up(); await ann.page.waitForTimeout(1500);
   assert.equal(await count('balls'), 3);
+  let links = 0;
   const link = async (at) => {
     await moveTo(ann, at);
     await ann.page.waitForSelector('#link:not([hidden])', { timeout: 15000 });
     await ann.page.locator('#link').click({ force: true });
     await ann.page.locator('.target:not(.blocked)').first().click();
+    await ann.page.locator('#cinema').waitFor();
+    await ann.page.waitForTimeout(900);
+    await shot(ann, `link-${++links}-shot`);
+    for (let i = 0; await ann.page.locator('#cinema').isVisible(); i++) { await shot(ann, `link-${links}-frame-${i}`); await ann.page.waitForTimeout(250); }
     await ann.page.waitForTimeout(1200);
   };
   await link(north(0));

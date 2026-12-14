@@ -109,8 +109,11 @@ test('creating balls: timer, spacing, GPS quality, walking away', async () => {
 
   A = await createAt(ann, at(0, 0));
   assert.equal((await ok('me', { t: ann.token })).me.xp, 100);
-  const near = await hold(bob, { type: 'create' }, at(0, 290));
+  const near = await hold(bob, { type: 'create' }, at(0, 55)); // about 180 ft
   assert.equal(near.code, 'too_close');
+  await forgetWhere();
+  const clear = await ok('action/start', { t: bob.token, type: 'create', pos: at(0, -70) }); // about 230 ft
+  await ok('action/cancel', { t: bob.token, id: clear.id });
   assert.equal(near.blockers.length, 1);
   B = await createAt(ann, at(0, 400));
   C = await createAt(ann, at(400, 0));
@@ -137,6 +140,7 @@ test('linking and fields', async () => {
   assert.equal((await linkAt(ann, at(0, 0), B, A)).code, 'linked');
   await linkAt(ann, at(0, 400), B, C);
   const last = await linkAt(ann, at(400, 0), C, A);
+  assert.deepEqual(last.formed.map((f) => f.length), [3], 'the new field\'s corners come back for the animation');
   assert.equal(last.fields, 1, JSON.stringify(last));
   assert.equal(last.xp, 150 + 583); // 8 ha triangle
   assert.equal((await ok('me', { t: ann.token })).me.xp, 300 + 450 + 583);

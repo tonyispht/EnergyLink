@@ -37,8 +37,9 @@ const seq = (notes, step, o) => notes.forEach((f, i) => tone({ f, t: i * step, .
 export const sfx = {
   tap: () => tone({ f: 900, to: 1300, d: 0.07, v: 0.15, type: 'triangle' }),
   create: () => { seq([392, 587, 784, 1175], 0.08, { d: 0.6, type: 'triangle' }); tone({ f: 90, to: 40, d: 0.9, v: 0.5 }); },
-  link: () => { tone({ f: 200, to: 1800, d: 0.35, type: 'sawtooth', v: 0.18 }); tone({ f: 660, t: 0.3, d: 0.5 }); },
-  field: () => { seq([262, 330, 392, 523, 659], 0.07, { d: 1.4, v: 0.18 }); },
+  shoot: (seconds) => { tone({ f: 160, to: 1500, d: seconds, type: 'sawtooth', v: 0.14 }); tone({ f: 320, to: 2400, d: seconds, v: 0.12 }); },
+  arrive: () => { tone({ f: 880, to: 660, d: 0.5 }); tone({ f: 120, to: 50, d: 0.4, v: 0.45 }); },
+  field: () => { seq([262, 330, 392, 523, 659], 0.28, { d: 1.2, v: 0.18 }); tone({ f: 80, to: 420, d: 1.9, type: 'sawtooth', v: 0.12 }); },
   destroy: () => { tone({ f: 700, to: 35, d: 0.9, type: 'sawtooth', v: 0.3 }); tone({ f: 70, to: 30, t: 0.05, d: 1, v: 0.5 }); },
   alert: () => seq([1047, 784, 1047], 0.13, { d: 0.25, type: 'square', v: 0.12 }),
   levelup: () => { seq([523, 659, 784, 1047, 784, 1047, 1319], 0.11, { d: 0.5, type: 'triangle' }); },

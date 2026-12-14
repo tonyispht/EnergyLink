@@ -5,6 +5,7 @@ import { sfx, chargeHum, buzz, muted, setMuted } from './sound.js';
 import { geo, onPosition, startGeo, simulate, actBlock } from './geo.js';
 import { createMap, SOURCES } from './map.js';
 import { createRenderer, ownerColor } from './render.js';
+import { createCinema } from './cinema.js';
 import { signUp, signIn, recover, passkeyMessage, isIos, isStandalone, pushSupported, currentSubscription, enablePush, disablePush } from './account.js';
 
 const $ = (s) => document.querySelector(s);
@@ -33,8 +34,10 @@ const renderer = createRenderer($('#fx'), {
   data: () => state.data, me: () => geo.pos, myId: () => state.me?.id, myIcon: () => state.me?.icon || 'core',
   iconFile: (id) => (catalog.icons.find((i) => i.id === id) || catalog.icons[0]).file,
   holding: () => state.hold, targets: () => state.targets, selected: () => state.selected,
-  blockers: () => (state.hold?.type === 'create' ? state.blockers : null)
+  blockers: () => (state.hold?.type === 'create' ? state.blockers : null),
+  scene: () => cinema?.scene
 });
+const cinema = createCinema(map, $('#map'), { sfx, buzz, burst: (...args) => renderer.burst(...args) });
 renderer.setLow(state.lowFx);
 document.body.classList.toggle('lowfx', state.lowFx);
 map.on('dragstart', () => { state.follow = false; $('#recenter').hidden = false; });
@@ -254,8 +257,9 @@ async function startLinking(fromId) {
     ...b, d: distanceM(from, b),
     crosses: state.data.links.some((l) => segmentsCross(from, b, { lat: l.alat, lng: l.alng }, { lat: l.blat, lng: l.blng }))
   })).sort((a, b) => a.crosses - b.crosses || a.d - b.d);
-  if (!others.length) return toast('No other balls left to link. Charge another one at least 1000 ft away.');
+  if (!others.length) return toast(`No other balls left to link. Charge another one at least ${formatDistance(RULES.SPACING_M)} away.`);
   state.linkFrom = from;
+  state.others = new Map(others.map((b) => [b.id, b]));
   state.targets = new Map(others.map((b) => [b.id, b.crosses ? 'blocked' : 'ok']));
   $('#linkbar').hidden = false;
   $('#linklist').replaceChildren(...others.slice(0, 40).map((b, i) => el('button', { class: `target ${b.crosses ? 'blocked' : ''}`, onclick: () => doLink(b.id) },
@@ -266,20 +270,40 @@ const compass = (a, b) => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.roun
 async function doLink(to) {
   const why = actBlock();
   if (why) return problem({ message: why });
-  const from = state.linkFrom;
+  const from = state.linkFrom, target = state.others.get(to);
+  if (state.linking || !from || !target) return;
+  // Hold back map updates until the animation has drawn the link itself.
+  state.linking = true;
   try {
-    const target = state.data.balls.find((b) => b.id === to);
     const r = await api('link', { a: from.id, b: to, pos: geo.pos });
     clearLinking();
-    sfx.link(); buzz([40, 30, 120]);
-    renderer.burst(from.lat, from.lng, '#3df5ff', 30, 0.7);
-    if (target) renderer.burst(target.lat, target.lng, '#3df5ff', 30, 0.7);
-    if (r.fields) { setTimeout(() => sfx.field(), 250); celebrate(r.fields > 1 ? `${r.fields} FIELDS` : 'FIELD FORMED', testWorld ? 'test world' : `+${r.xp} XP`); }
+    watching(true);
+    try {
+      await cinema.play({ from, to: target, fields: r.formed || [], home: () => geo.pos || from });
+    } finally {
+      // Keep what was just drawn on screen until the next update arrives.
+      const owner = state.me.id;
+      state.data.links.push({ id: -1, owner, a: from.id, b: to, alat: from.lat, alng: from.lng, blat: target.lat, blng: target.lng });
+      (r.formed || []).forEach(([p, q, s], i) => state.data.fields.push({ id: -1 - i, owner, alat: p.lat, alng: p.lng, blat: q.lat, blng: q.lng, clat: s.lat, clng: s.lng }));
+      cinema.end();
+      watching(false);
+      state.follow = true;
+      $('#recenter').hidden = true;
+    }
+    if (r.fields) celebrate(r.fields > 1 ? `${r.fields} FIELDS` : 'FIELD FORMED', testWorld ? 'test world' : `+${r.xp} XP`);
     else toast(testWorld ? 'Test link made.' : `Linked. +${r.xp} XP`, 'good');
+    state.linking = false;
     setMe(r.me);
     state.ver = '';
     sync();
   } catch (e) { problem(e); }
+  finally { state.linking = false; }
+}
+
+/** Clears the screen for the link animation; a tap skips to the end. */
+function watching(on) {
+  document.body.classList.toggle('watching', on);
+  $('#cinema').hidden = !on;
 }
 
 /* ---------- tapping the map ---------- */
@@ -328,6 +352,7 @@ async function sync() {
   try {
     const b = map.getBounds();
     const r = await api('sync', { view: { s: b.getSouth(), w: b.getWest(), n: b.getNorth(), e: b.getEast() }, pos: geo.pos, ver: state.ver, since: state.since });
+    if (state.linking) return; // fetched mid-link; the next one will have it
     state.ver = r.ver;
     setMe(r.me);
     if (!r.same) {
@@ -493,7 +518,7 @@ async function showSettings() {
 
 function showHelp() {
   openPanel('How to play', el('ul', { class: 'steps' },
-    ['Hold CHARGE for 10 seconds to leave an energy ball. Balls must be at least 1000 ft apart.',
+    [`Hold CHARGE for 10 seconds to leave an energy ball. Balls must be at least ${formatDistance(RULES.SPACING_M)} apart.`,
       'Stand at one of your balls and press LINK. Links can never cross another link.',
       'Three balls linked to each other make a field.',
       'Stand on a rival ball and hold DEACTIVATE. It takes 20 s, plus 5 s per link, and one orb.',
@@ -570,13 +595,14 @@ async function enter() {
 onPosition(() => {
   if (geo.pos) {
     base.setPosition(geo.pos);
-    if (state.follow) map.easeTo({ essential: true, center: [geo.pos.lng, geo.pos.lat], duration: 600 });
+    if (state.follow && !state.linking) map.easeTo({ essential: true, center: [geo.pos.lng, geo.pos.lat], duration: 600 });
     if (!geoStarted) { geoStarted = true; map.jumpTo({ center: [geo.pos.lng, geo.pos.lat], zoom: 16.3 }); scheduleSync(300); }
   }
   refreshHud();
 });
 $('#recenter').onclick = () => { sfx.tap(); state.follow = true; $('#recenter').hidden = true; if (geo.pos) map.easeTo({ essential: true, center: [geo.pos.lng, geo.pos.lat], zoom: 16.3 }); scheduleSync(700); };
 $('#link').onclick = () => { sfx.tap(); startLinking(Number($('#link').dataset.ball)).catch(problem); };
+$('#cinema').onclick = () => cinema.skip();
 $('#linkcancel').onclick = () => { sfx.tap(); clearLinking(); };
 $('#shop').onclick = () => { sfx.tap(); if (state.me) showShop(); };
 $('#menu').onclick = () => { sfx.tap(); if (state.me) showSettings().catch(problem); };

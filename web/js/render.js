@@ -169,6 +169,55 @@ export function createRenderer(canvas, world) {
     }
   }
 
+  /** The link being shot, and any field filling up behind it. */
+  function shot(t, to) {
+    const s = world.scene();
+    if (!s) return;
+    const color = '#3df5ff';
+    const lerp = (a, b, k) => ({ x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k });
+    const line = (a, b, width, alpha, stroke = color) => {
+      g.strokeStyle = stroke; g.lineWidth = width; g.globalAlpha = alpha; g.lineCap = 'round';
+      g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke(); g.globalAlpha = 1;
+    };
+    const beam = (a, b) => { line(a, b, 16, 0.22); line(a, b, 6, 0.85); line(a, b, 2, 1, '#fff'); };
+
+    for (const tri of s.fields) {
+      const [a, b, c] = tri.map((p) => to(p.lat, p.lng));
+      const edges = Math.min(1, s.fill / 0.35), f = Math.max(0, (s.fill - 0.2) / 0.8);
+      if (edges > 0) { beam(a, lerp(a, c, edges)); beam(b, lerp(b, c, edges)); }
+      if (f <= 0) continue;
+      const level = 1 - (1 - f) ** 2, p = lerp(a, c, level), q = lerp(b, c, level);
+      const mid = lerp(a, b, 0.5), grad = g.createLinearGradient(mid.x, mid.y, c.x, c.y);
+      grad.addColorStop(0, '#1b4bd8'); grad.addColorStop(Math.max(0.01, level * 0.7), color); grad.addColorStop(Math.min(1, level + 0.02), '#fff');
+      g.fillStyle = grad; g.globalAlpha = 0.42;
+      g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.lineTo(q.x, q.y); g.lineTo(p.x, p.y); g.closePath(); g.fill(); g.globalAlpha = 1;
+      if (f < 1) { // the bright, rippling surface of the rising energy
+        g.strokeStyle = '#fff'; g.lineWidth = 3; g.beginPath();
+        for (let i = 0; i <= 24; i++) {
+          const pt = lerp(p, q, i / 24), wave = Math.sin(t / 70 + i * 0.9) * 4 * Math.sin((Math.PI * i) / 24);
+          g[i ? 'lineTo' : 'moveTo'](pt.x, pt.y + wave);
+        }
+        g.stroke();
+        for (let i = 0; i < (low ? 5 : 22); i++) {
+          const k = (t / 500 + i * 0.618) % 1, pt = lerp(p, q, (i * 0.382) % 1), up = lerp(pt, c, k * 0.18);
+          dot(up.x, up.y, 7 * (1 - k) + 2, color, 1 - k);
+        }
+      }
+    }
+
+    const a = to(s.from.lat, s.from.lng), head = lerp(a, to(s.to.lat, s.to.lng), s.head);
+    beam(a, head);
+    if (s.head > 0 && s.head < 1) {
+      for (let i = 0; i < (low ? 5 : 24); i++) { // sparks thrown off behind the head
+        const back = (t / 300 + i * 0.618) % 1, pt = lerp(head, a, back * Math.min(0.3, s.head));
+        const spread = Math.sin(i * 12.9 + t / 90) * 16 * back;
+        dot(pt.x + spread, pt.y - spread * 0.6, 8 * (1 - back) + 2, color, 1 - back);
+      }
+      dot(head.x, head.y, 46 + 8 * Math.sin(t / 40), color);
+      ring(head.x, head.y, 16, '#fff', 2, 0.9);
+    }
+  }
+
   /* ---------- effects ---------- */
   function hold(t, to) {
     const h = world.holding();
@@ -203,7 +252,7 @@ export function createRenderer(canvas, world) {
 
   function frame(t) {
     requestAnimationFrame(frame);
-    if (document.hidden || (low && t - last < 45)) return;
+    if (document.hidden || (low && !world.scene() && t - last < 45)) return;
     last = t;
     g.clearRect(0, 0, W, H);
     const map = world.map();
@@ -214,6 +263,7 @@ export function createRenderer(canvas, world) {
     blocked(t, to);
     fields(t, to, me);
     links(t, to, me);
+    shot(t, to);
     balls(t, to, me);
     player(t, to);
     hold(t, to);

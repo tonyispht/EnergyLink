@@ -517,7 +517,9 @@ async function link(env, user, world, body, attempt = 0) {
     if (attempt < 2) return link(env, user, world, body, attempt + 1);
     throw new Fail('busy', 'The map changed while linking. Try again.', 409);
   }
-  return { linked: [lo, hi], fields: fields.length, xp, me: meView(await freshUser(env, user.id)) };
+  // The corners of any new fields, so the player can watch them fill in.
+  const formed = thirds.map((third) => [p1, p2, third].map(({ lat, lng }) => ({ lat, lng })));
+  return { linked: [lo, hi], fields: fields.length, formed, xp, me: meView(await freshUser(env, user.id)) };
 }
 
 /* ---------- daily reward, shop ---------- */
