@@ -285,7 +285,8 @@ async function sync(env, user, world, body) {
   const sum = await first(env, 'SELECT COALESCE(SUM(v),0) AS v FROM regions WHERE world=?1 AND c IN (SELECT value FROM json_each(?2))',
     world, J([...cells, LONG_CELL]));
   const ver = `${world}:${cells.length}:${Math.min(...cells)}:${Math.max(...cells)}:${sum.v}`;
-  if (ver === body.ver) return { ver, same: true, me: meView(user) };
+  const attacks = await attacksOn(env, user, world);
+  if (ver === body.ver) return { ver, same: true, attacks, me: meView(user) };
 
   const wanted = J([...viewCells, LONG_CELL]);
   const [balls, links, fields, latest, nearby] = (await env.DB.batch([
@@ -307,7 +308,57 @@ async function sync(env, user, world, body) {
   const alerts = pos
     ? nearby.map((b) => ({ id: b.id, lat: b.lat, lng: b.lng, by: b.name, dist: distanceM(pos, b) })).filter((a) => a.dist <= RULES.NOTIFY_M)
     : [];
-  return { ver, balls, links, fields, alerts, latest: latest[0].id, me: meView(user) };
+  return { ver, balls, links, fields, alerts, attacks, latest: latest[0].id, me: meView(user) };
+}
+
+/* ---------- defending ---------- */
+const linkCount = '(SELECT COUNT(*) FROM links WHERE a=b.id) + (SELECT COUNT(*) FROM links WHERE b=b.id)';
+
+/** The player's balls that someone is holding Deactivate on right now. Never says who. */
+async function attacksOn(env, user, world) {
+  const t = now();
+  // CROSS JOIN starts from the few holds in progress, not from every ball the player owns.
+  const rows = await all(env,
+    `SELECT b.id, b.lat, b.lng, a.started_at, ${linkCount} AS links FROM actions a CROSS JOIN balls b ON b.id=a.ball_id
+     WHERE a.type='destroy' AND a.world=?1 AND a.last_tick>?2 AND b.owner=?3`,
+    world, t - RULES.MAX_TICK_GAP_MS, user.id);
+  return rows
+    .map((r) => ({ id: r.id, lat: r.lat, lng: r.lng, leftMs: destroySeconds(r.links) * 1000 - (t - r.started_at) }))
+    .filter((r) => r.leftMs > -3000);
+}
+
+/** Tells the owner at once, at most every 10 seconds per ball so a tapped button cannot flood them. */
+async function warnOwner(env, world, ball, leftMs) {
+  const t = now();
+  if (await first(env, "SELECT 1 AS x FROM events WHERE kind='warn' AND who=? AND at>?", String(ball.id), t - 10_000)) return;
+  await run(env, 'INSERT INTO events VALUES (?,?,?)', 'warn', String(ball.id), t);
+  const subs = await subsOf(env, ball.owner);
+  const data = { type: 'attack', id: ball.id, lat: ball.lat, lng: ball.lng, leftMs, test: world === TEST };
+  await fanOut(env, subs.map((sub) => ({ sub, data })));
+}
+
+async function rechargeStart(env, user, world, body) {
+  const ball = await first(env, 'SELECT id, lat, lng, owner FROM balls WHERE id=? AND world=?', Number(body.ball), world);
+  if (!ball) throw new Fail('gone', 'Too late. That energy ball is gone.', 404);
+  if (ball.owner !== user.id) throw new Fail('own', 'You can only recharge your own energy balls.');
+  if (!(await attacksOn(env, user, world)).some((a) => a.id === ball.id))
+    throw new Fail('safe', 'Nothing is deactivating that ball now. It is safe.', 409);
+  const id = random(18), t = now();
+  await run(env, 'INSERT OR REPLACE INTO actions VALUES (?,?,?,?,?,?,?,?,?)', user.id, id, world, 'recharge', ball.id, ball.lat, ball.lng, t, t);
+  return { id, needMs: RULES.RECHARGE_MS };
+}
+
+/** A finished recharge beats every deactivation still in progress on that ball. */
+async function rechargeFinish(env, user, a) {
+  const elapsed = now() - a.started_at;
+  if (elapsed < RULES.RECHARGE_MS - 200) throw new Fail('too_soon', 'Keep charging.', 425, { needMs: RULES.RECHARGE_MS - elapsed });
+  const [, , still] = await env.DB.batch([
+    q(env, "UPDATE actions SET type='repelled' WHERE ball_id=?1 AND type='destroy' AND EXISTS (SELECT 1 FROM balls WHERE id=?1)", a.ball_id),
+    q(env, 'DELETE FROM actions WHERE user_id=?', user.id),
+    q(env, 'SELECT id FROM balls WHERE id=?', a.ball_id)
+  ]);
+  if (!still.results.length) throw new Fail('gone', 'Too late. That energy ball is gone.', 404);
+  return { recharged: a.ball_id, me: meView(user) };
 }
 
 /* ---------- push ---------- */
@@ -355,7 +406,8 @@ async function announceBall(env, world, ball, by) {
 const subsOf = async (env, userId) => all(env, 'SELECT endpoint, p256dh, auth FROM push_subs WHERE user_id=?', userId);
 
 /* ---------- actions that take time ---------- */
-async function actionStart(env, user, world, body) {
+async function actionStart(env, ctx, user, world, body) {
+  if (body.type === 'recharge') return rechargeStart(env, user, world, body); // no GPS: it works from anywhere
   const pos = await actable(env, user, world, body);
   const t = now();
   let ball = null, needMs = RULES.CHARGE_MS;
@@ -374,6 +426,7 @@ async function actionStart(env, user, world, body) {
   } else throw new Fail('type', 'Unknown action.');
   const id = random(18);
   await run(env, 'INSERT OR REPLACE INTO actions VALUES (?,?,?,?,?,?,?,?,?)', user.id, id, world, body.type, ball?.id ?? null, pos.lat, pos.lng, t, t);
+  if (ball) ctx.waitUntil(warnOwner(env, world, ball, needMs).catch((e) => console.error('warn', e.message)));
   return { id, needMs, blockers: body.type === 'create' ? await blockers(env, world, pos) : undefined };
 }
 
@@ -382,10 +435,15 @@ const cancelAction = (env, userId) => run(env, 'DELETE FROM actions WHERE user_i
 async function heldAction(env, user, world, body) {
   const a = await first(env, 'SELECT * FROM actions WHERE user_id=? AND id=? AND world=?', user.id, String(body.id), world);
   if (!a) throw new Fail('cancelled', 'That charge was cancelled.', 409);
+  if (a.type === 'repelled') {
+    await cancelAction(env, user.id);
+    throw new Fail('recharged', 'The owner recharged this ball. Your orb was not spent.', 409);
+  }
   if (now() - a.last_tick > RULES.MAX_TICK_GAP_MS) {
     await cancelAction(env, user.id);
     throw new Fail('interrupted', 'Contact was lost, so the hold was cancelled.', 409);
   }
+  if (a.type === 'recharge') return { a, pos: null };
   const pos = readPos(body.pos);
   if (pos.acc <= RULES.MAX_ACCURACY_M && distanceM(pos, { lat: a.lat, lng: a.lng }) > RULES.WALK_AWAY_M) {
     await cancelAction(env, user.id);
@@ -396,13 +454,14 @@ async function heldAction(env, user, world, body) {
 
 async function actionTick(env, user, world, body) {
   const { pos } = await heldAction(env, user, world, body);
-  if (pos.acc > RULES.MAX_ACCURACY_M) return { ok: false, weak: true };
+  if (pos && pos.acc > RULES.MAX_ACCURACY_M) return { ok: false, weak: true };
   await run(env, 'UPDATE actions SET last_tick=? WHERE user_id=?', now(), user.id);
   return { ok: true };
 }
 
 async function actionFinish(env, ctx, user, world, body) {
   const { a } = await heldAction(env, user, world, body);
+  if (a.type === 'recharge') return rechargeFinish(env, user, a);
   const pos = await actable(env, user, world, body);
   const t = now();
   const elapsed = t - a.started_at;
@@ -446,16 +505,19 @@ async function actionFinish(env, ctx, user, world, body) {
   const gone = 'NOT EXISTS (SELECT 1 FROM balls WHERE id=?1)';
   const spend = world === REAL;
   const [removed] = await env.DB.batch([
-    q(env, `DELETE FROM balls WHERE id=?1 AND (?3=0 OR EXISTS (SELECT 1 FROM users WHERE id=?2 AND orbs>0))`, ball.id, user.id, spend ? 1 : 0),
+    q(env, `DELETE FROM balls WHERE id=?1 AND (?3=0 OR EXISTS (SELECT 1 FROM users WHERE id=?2 AND orbs>0))
+            AND EXISTS (SELECT 1 FROM actions WHERE user_id=?2 AND id=?4 AND type='destroy')`, ball.id, user.id, spend ? 1 : 0, a.id),
     q(env, 'UPDATE users SET orbs = orbs - ?2 WHERE id=?1 AND changes() > 0', user.id, spend ? 1 : 0),
     q(env, `DELETE FROM field_cells WHERE ${gone} AND field_id IN (SELECT id FROM fields WHERE b1=?1 OR b2=?1 OR b3=?1)`, ball.id),
     q(env, `DELETE FROM fields WHERE ${gone} AND (b1=?1 OR b2=?1 OR b3=?1)`, ball.id),
     q(env, `DELETE FROM link_cells WHERE ${gone} AND link_id IN (SELECT id FROM links WHERE a=?1 OR b=?1)`, ball.id),
     q(env, `DELETE FROM links WHERE ${gone} AND (a=?1 OR b=?1)`, ball.id),
     q(env, "UPDATE meta SET v = v + 1 WHERE k='link_v'"),
-    bump(env, world, [ball.c, ...touched.map((r) => r.c)]),
-    q(env, 'DELETE FROM actions WHERE user_id=?', user.id)
+    bump(env, world, [ball.c, ...touched.map((r) => r.c)])
   ]);
+  const hold = await first(env, 'SELECT type FROM actions WHERE user_id=?', user.id);
+  await cancelAction(env, user.id);
+  if (!removed.meta.changes && hold?.type === 'repelled') throw new Fail('recharged', 'The owner recharged this ball. Your orb was not spent.', 409);
   if (!removed.meta.changes) throw new Fail('no_orbs', 'Nothing was deactivated and no orb was spent.', 409);
   return { destroyed: ball.id, me: meView(await freshUser(env, user.id)) };
 }
@@ -641,6 +703,17 @@ const ADMIN = {
     ]);
     return { ok: true };
   },
+  async 'dummy-attack'(env, body, user, ctx) {
+    const ball = await first(env, `SELECT id, lat, lng, owner, ${linkCount} AS links FROM balls b WHERE owner=? AND world=1 ORDER BY id DESC`, user.id);
+    if (!ball) throw new Fail('gone', 'Charge a test ball first.', 404);
+    await run(env, "INSERT OR IGNORE INTO users (username, tz, recovery_hash, created_at) VALUES ('~rival', 'UTC', '', ?)", now());
+    const rival = await first(env, "SELECT id FROM users WHERE username='~rival'");
+    const t = now(), needMs = destroySeconds(ball.links) * 1000;
+    // Nothing ticks for a pretend rival, so its contact time is set ahead to keep the hold alive.
+    await run(env, "INSERT OR REPLACE INTO actions VALUES (?,?,1,'destroy',?,?,?,?,?)", rival.id, random(18), ball.id, ball.lat, ball.lng, t, t + needMs);
+    ctx.waitUntil(warnOwner(env, TEST, ball, needMs).catch((e) => console.error('warn', e.message)));
+    return { id: ball.id };
+  },
   async 'reset-test'(env) {
     await env.DB.batch([
       ...['balls', 'links', 'link_cells', 'fields', 'field_cells', 'presence'].map((t) => q(env, `DELETE FROM ${t} WHERE world=1`)),
@@ -663,7 +736,7 @@ async function api(path, env, ctx, req, body) {
   if (path.startsWith('admin/')) {
     const fn = ADMIN[path.slice(6)];
     if (!user.is_owner) throw new Fail('not_owner', 'This page is for the game owner.', 403);
-    if (fn) return fn(env, body);
+    if (fn) return fn(env, body, user, ctx);
   }
   switch (path) {
     case 'me': return { me: meView(user), vapid: (await vapid(env)).publicKey };
@@ -684,7 +757,7 @@ async function api(path, env, ctx, req, body) {
       const links = await all(env, 'SELECT a, b FROM links WHERE owner=? AND world=? LIMIT 1500', user.id, world);
       return { balls, links };
     }
-    case 'action/start': return actionStart(env, user, world, body);
+    case 'action/start': return actionStart(env, ctx, user, world, body);
     case 'action/tick': return actionTick(env, user, world, body);
     case 'action/finish': return actionFinish(env, ctx, user, world, body);
     case 'action/cancel': await run(env, 'DELETE FROM actions WHERE user_id=? AND id=?', user.id, String(body.id)); return {};

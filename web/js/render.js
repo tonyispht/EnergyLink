@@ -120,6 +120,10 @@ export function createRenderer(canvas, world) {
         const wave = (t / 1500 + b.id * 0.29) % 1;
         ring(p.x, p.y, (14 + wave * 34) * zoom, color, 1.2, (1 - wave) * 0.6);
       }
+      if (world.attacked(b.id)) { // red alarm rings closing on a ball under attack
+        for (let i = 0; i < 2; i++) { const k = (t / 800 + i / 2) % 1; ring(p.x, p.y, (60 - k * 46) * zoom, '#ff4f6d', 3, k); }
+        dot(p.x, p.y, 34 * zoom, '#ff4f6d', 0.35 + 0.3 * Math.sin(t / 90));
+      }
       const marked = world.targets().get(b.id);
       if (marked) {
         const c = marked === 'ok' ? '#b6ff5c' : '#ff5c6c';
@@ -223,13 +227,14 @@ export function createRenderer(canvas, world) {
     const h = world.holding();
     if (!h) return;
     const p = to(h.lat, h.lng), k = Math.min(1, (performance.now() - h.start) / h.ms);
-    const color = h.type === 'create' ? '#3df5ff' : '#ff4f6d';
-    const r = h.type === 'create' ? 14 + k * 62 : 80 - k * 55;
+    const filling = h.type !== 'destroy';
+    const color = h.type === 'create' ? '#3df5ff' : h.type === 'recharge' ? '#b6ff5c' : '#ff4f6d';
+    const r = filling ? 14 + k * 62 : 80 - k * 55;
     dot(p.x, p.y, r * (1.2 + 0.08 * Math.sin(t / 50)), color, 0.45 + k * 0.5);
     ring(p.x, p.y, r + 10, '#fff', 4, 0.9, -Math.PI / 2, -Math.PI / 2 + TAU * k);
     for (let i = 0; i < (low ? 6 : 26); i++) { // particles streaming inwards (or outwards when draining)
       const phase = (t / 700 + i * 0.618) % 1;
-      const d = (h.type === 'create' ? 1 - phase : phase) * (90 + 40 * k);
+      const d = (filling ? 1 - phase : phase) * (90 + 40 * k);
       const a = i * 2.39996 + t / 2000;
       dot(p.x + Math.cos(a) * d, p.y + Math.sin(a) * d, 4 + 4 * k, color, 1 - d / 140);
     }

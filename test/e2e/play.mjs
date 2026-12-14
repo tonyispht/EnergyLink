@@ -157,6 +157,24 @@ try {
   await bob.page.getByText("Ann's energy ball").waitFor();
   await shot(bob, '10-info');
   await bob.page.locator('#panel .x').click();
+  // Bob starts; Ann, far away, gets the alarm and recharges.
+  await travel();
+  await ann.context.setGeolocation(east(2000, 2000));
+  await hold(bob, 500);
+  await ann.page.locator('#attack-go').waitFor({ timeout: 20000 });
+  await ann.page.waitForTimeout(600);
+  await shot(ann, '13-under-attack');
+  await ann.page.locator('#attack-go').click({ force: true });
+  await ann.page.waitForTimeout(3000);
+  await shot(ann, '14-recharging');
+  await ann.page.locator('#attack').waitFor({ state: 'hidden', timeout: 30000 });
+  await bob.page.getByText('The owner recharged this ball').waitFor({ timeout: 10000 });
+  await bob.page.mouse.up();
+  assert.equal(await count('balls'), 3);
+  step('owner is alerted and recharges from far away; the attack fails');
+  await ann.context.setGeolocation(east(200, 150));
+  await moveTo(bob, north(0));
+  await bob.page.waitForFunction(() => document.querySelector('#main-label').textContent === 'DEACTIVATE');
   await hold(bob, 16000); await shot(bob, '11-deactivating'); await bob.page.waitForTimeout(17000); await bob.page.mouse.up();
   await bob.page.waitForTimeout(1500);
   assert.equal(await count('balls'), 2);

@@ -41,6 +41,7 @@ export const sfx = {
   arrive: () => { tone({ f: 880, to: 660, d: 0.5 }); tone({ f: 120, to: 50, d: 0.4, v: 0.45 }); },
   field: () => { seq([262, 330, 392, 523, 659], 0.28, { d: 1.2, v: 0.18 }); tone({ f: 80, to: 420, d: 1.9, type: 'sawtooth', v: 0.12 }); },
   destroy: () => { tone({ f: 700, to: 35, d: 0.9, type: 'sawtooth', v: 0.3 }); tone({ f: 70, to: 30, t: 0.05, d: 1, v: 0.5 }); },
+  attack: () => seq([988, 740, 988, 740, 988], 0.16, { d: 0.2, type: 'square', v: 0.2 }),
   alert: () => seq([1047, 784, 1047], 0.13, { d: 0.25, type: 'square', v: 0.12 }),
   levelup: () => { seq([523, 659, 784, 1047, 784, 1047, 1319], 0.11, { d: 0.5, type: 'triangle' }); },
   reward: () => seq([659, 880, 1319], 0.12, { d: 0.5, type: 'triangle' }),

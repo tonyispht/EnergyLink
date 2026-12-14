@@ -1,6 +1,7 @@
 // Game rules and geometry shared by the server (authoritative) and the client (display only).
 export const RULES = {
   CHARGE_MS: 10_000,
+  RECHARGE_MS: 10000,          // an owner fighting off a deactivation
   SPACING_M: 60.96,            // 200 ft
   REACH_M: 19.82,              // 65 ft: "at" a ball, for linking and deactivating
   WALK_AWAY_M: 25,             // moving this far from where a hold started cancels it

@@ -21,20 +21,32 @@ const feet = (m) => (m * 3.28084 <= 1000 ? `${Math.round(m * 3.28084)} ft` : `${
 self.addEventListener('push', (e) => {
   let d = {};
   try { d = e.data.json(); } catch {}
-  const note = d.type === 'ball' ? ['⚡ Energy ball nearby', `${d.by} charged one ${feet(d.dist)} away.`, `ball-${d.id}`, './']
+  const attack = d.type === 'attack';
+  const note = attack ? ['⚠ Your energy ball is under attack', `About ${Math.round(d.leftMs / 1000)} seconds left. Recharge it to fight back.`, `attack-${d.id}`, `./?attack=${d.id}`]
+    : d.type === 'ball' ? ['⚡ Energy ball nearby', `${d.by} charged one ${feet(d.dist)} away.`, `ball-${d.id}`, './']
     : d.type === 'visit' ? ['EnergyLink visitor', `${d.fresh ? 'A new' : 'A returning'} visitor just opened the game${d.source ? ` from ${d.source}` : ''}.`, `visit-${Date.now()}`, 'admin.html']
       : ['EnergyLink', 'Notifications are working.', 'test', './'];
   e.waitUntil((async () => {
     for (const client of await self.clients.matchAll({ type: 'window' })) client.postMessage(d);
-    await self.registration.showNotification(note[0], { body: note[1], tag: note[2], icon: 'app/icon-192.png', badge: 'app/icon-192.png', data: note[3], vibrate: [120, 60, 120] });
+    await self.registration.showNotification(note[0], {
+      body: note[1], tag: note[2], icon: 'app/icon-192.png', badge: 'app/icon-192.png', data: { url: note[3], push: d },
+      vibrate: attack ? [300, 100, 300, 100, 300] : [120, 60, 120],
+      // Android can show a button right on the notification; iPhone opens the game, which shows the same button.
+      ...(attack ? { renotify: true, requireInteraction: true, actions: [{ action: 'recharge', title: '⚡ Recharge now' }] } : {})
+    });
   })());
 });
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
+  const { url: path = './', push } = e.notification.data || {};
+  const recharge = e.action === 'recharge';
   e.waitUntil((async () => {
-    const url = new URL(e.notification.data || './', self.registration.scope).href;
-    const open = (await self.clients.matchAll({ type: 'window' })).find((c) => c.url.startsWith(self.registration.scope));
-    if (open) return open.focus();
+    const url = new URL(recharge ? `./?recharge=${push.id}` : path, self.registration.scope).href;
+    const open = (await self.clients.matchAll({ type: 'window' })).find((c) => c.url.startsWith(self.registration.scope) && !c.url.includes('admin.html'));
+    if (open) {
+      if (recharge) open.postMessage({ ...push, type: 'recharge' });
+      return open.focus();
+    }
     return self.clients.openWindow(url);
   })());
 });

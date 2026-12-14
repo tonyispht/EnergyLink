@@ -23,7 +23,7 @@ function el(tag, props = {}, ...kids) {
 const state = {
   me: null, vapid: '', data: { balls: [], links: [], fields: [] }, ver: '', since: null,
   hold: null, blockers: null, targets: new Map(), selected: null, linkFrom: null,
-  follow: true, pushOn: false, seenAlerts: new Set(), lowFx: store.get('lowfx', false)
+  follow: true, pushOn: false, attacks: new Map(), seenAlerts: new Set(), lowFx: store.get('lowfx', false)
 };
 
 /* ---------- map and drawing ---------- */
@@ -35,7 +35,7 @@ const renderer = createRenderer($('#fx'), {
   iconFile: (id) => (catalog.icons.find((i) => i.id === id) || catalog.icons[0]).file,
   holding: () => state.hold, targets: () => state.targets, selected: () => state.selected,
   blockers: () => (state.hold?.type === 'create' ? state.blockers : null),
-  scene: () => cinema?.scene
+  scene: () => cinema?.scene, attacked: (id) => state.attacks.has(id)
 });
 const cinema = createCinema(map, $('#map'), { sfx, buzz, burst: (...args) => renderer.burst(...args) });
 renderer.setLow(state.lowFx);
@@ -160,6 +160,7 @@ async function startHold() {
   refreshHud();
   try {
     const r = await api('action/start', { type, ball, pos: geo.pos });
+    if (type === 'destroy') h.hint = 'Hold still… the owner has been alerted.';
     if (state.hold !== h) return void api('action/cancel', { id: r.id }).catch(() => {});
     Object.assign(h, { id: r.id, ms: r.needMs, start: performance.now() });
     if (r.blockers) state.blockers = r.blockers;
@@ -181,7 +182,8 @@ function animateHold(h) {
   const k = (performance.now() - h.start) / h.ms;
   $('#main').style.setProperty('--k', Math.min(1, k));
   $('#main-sub').textContent = `${Math.max(0, (h.ms * (1 - k)) / 1000).toFixed(1)}s`;
-  if (geo.pos && distanceM(h.from, geo.pos) > RULES.WALK_AWAY_M && geo.pos.acc <= RULES.MAX_ACCURACY_M) return endHold('You walked away.');
+  if (h.type === 'recharge') paintAttack();
+  if (h.from && geo.pos && distanceM(h.from, geo.pos) > RULES.WALK_AWAY_M && geo.pos.acc <= RULES.MAX_ACCURACY_M) return endHold('You walked away.');
   if (k >= 1.02) return finishHold(h);
   requestAnimationFrame(() => animateHold(h));
 }
@@ -196,6 +198,11 @@ async function finishHold(h) {
       sfx.create(); buzz([80, 50, 200]);
       renderer.burst(r.ball.lat, r.ball.lng, '#3df5ff', 90, 1.3);
       toast(testWorld ? 'Test ball placed.' : `Energy ball online. +${r.xp} XP`, 'good');
+    } else if (h.type === 'recharge') {
+      sfx.create(); buzz([80, 40, 80, 40, 240]);
+      renderer.burst(h.lat, h.lng, '#b6ff5c', 90, 1.4);
+      state.attacks.delete(h.ball);
+      toast('Recharged. The attack failed.', 'good');
     } else {
       sfx.destroy(); buzz([200, 60, 200]);
       renderer.burst(h.lat, h.lng, '#ff4f6d', 90, 1.4);
@@ -221,6 +228,11 @@ function resetHold(h) {
   if (state.hold !== h) return;
   state.hold = null;
   state.blockers = null;
+  if (h.type === 'recharge') {
+    // Give the burst a moment, then take the camera back to where it was.
+    if (h.follow && geo.pos) setTimeout(() => { state.follow = true; $('#recenter').hidden = true; map.easeTo({ essential: true, center: [geo.pos.lng, geo.pos.lat], zoom: h.zoom }); }, 900);
+    setTimeout(paintAttack);
+  }
   $('#main').classList.remove('holding');
   $('#main').style.setProperty('--k', 0);
   keepAwake(false);
@@ -236,10 +248,84 @@ function endHold(message) {
 
 const main = $('#main');
 main.addEventListener('pointerdown', (e) => { e.preventDefault(); try { main.setPointerCapture(e.pointerId); } catch {} startHold(); });
-for (const type of ['pointerup', 'pointercancel']) main.addEventListener(type, () => { if (state.hold && !state.hold.finishing) endHold(); });
+for (const type of ['pointerup', 'pointercancel']) main.addEventListener(type, () => { if (state.hold && !state.hold.auto && !state.hold.finishing) endHold(); });
 main.addEventListener('keydown', (e) => { if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) { e.preventDefault(); startHold(); } });
-main.addEventListener('keyup', (e) => { if (e.key === ' ' || e.key === 'Enter') endHold(); });
+main.addEventListener('keyup', (e) => { if ((e.key === ' ' || e.key === 'Enter') && !state.hold?.auto) endHold(); });
 main.addEventListener('contextmenu', (e) => e.preventDefault());
+
+/* ---------- defending ---------- */
+function underAttack({ id, lat, lng, leftMs }) {
+  const known = state.attacks.get(id);
+  state.attacks.set(id, { id, lat, lng, ends: Date.now() + leftMs, seen: Date.now() });
+  // Alarm once per attack, not on every update about it.
+  if (!known) { sfx.attack(); buzz([300, 100, 300, 100, 300]); }
+  paintAttack();
+}
+
+/** The list from the server is the truth: anything no longer in it is over. */
+function setAttacks(list) {
+  const live = new Set(list.map((a) => a.id));
+  for (const [id, a] of state.attacks) if (!live.has(id) && Date.now() - a.seen > 3000) state.attacks.delete(id);
+  list.forEach(underAttack);
+  paintAttack();
+}
+
+function paintAttack() {
+  const box = $('#attack'), h = state.hold?.type === 'recharge' ? state.hold : null;
+  for (const [id, a] of state.attacks) if (Date.now() > a.ends + 3000) state.attacks.delete(id);
+  const next = [...state.attacks.values()].sort((a, b) => a.ends - b.ends)[0];
+  box.hidden = !next && !h;
+  box.classList.toggle('charging', !!h);
+  if (box.hidden) return;
+  const left = next ? Math.max(0, Math.ceil((next.ends - Date.now()) / 1000)) : 0;
+  const k = h ? Math.min(1, (performance.now() - h.start) / h.ms) : 0;
+  $('#attack-title').textContent = h ? 'Recharging your ball' : state.attacks.size > 1 ? `${state.attacks.size} of your balls are under attack` : 'Your ball is under attack';
+  $('#attack-time').textContent = h ? `${Math.ceil((h.ms * (1 - k)) / 1000)} s to go. Keep the game open.`
+    : `${left} s left${geo.pos && next ? ` · ${formatDistance(distanceM(geo.pos, next))} away` : ''}`;
+  $('#attack-go').textContent = h ? 'Cancel' : 'RECHARGE';
+  $('#attack-bar').style.width = `${k * 100}%`;
+}
+setInterval(() => { if (state.attacks.size) paintAttack(); }, 250);
+
+async function startRecharge(id) {
+  if (!state.me || state.hold?.type === 'recharge') return;
+  if (state.linking) cinema.skip();
+  endHold();
+  clearLinking();
+  closePanel();
+  const h = state.hold = { type: 'recharge', ball: id, auto: true, start: performance.now(), ms: RULES.RECHARGE_MS, hint: 'Recharging…', follow: state.follow, zoom: map.getZoom() };
+  try {
+    const at = state.attacks.get(id) || (await api('ball', { id })).ball;
+    const r = await api('action/start', { type: 'recharge', ball: id });
+    if (state.hold !== h) return void api('action/cancel', { id: r.id }).catch(() => {});
+    Object.assign(h, { id: r.id, ms: r.needMs, lat: at.lat, lng: at.lng, start: performance.now() });
+    state.follow = false;
+    map.easeTo({ essential: true, center: [at.lng, at.lat], duration: 700 });
+    $('#main-label').textContent = 'RECHARGING';
+    $('#main').classList.add('holding');
+    $('#hint').textContent = h.hint;
+    keepAwake(true);
+    h.stop = chargeHum(r.needMs / 1000, 140, 900);
+    h.ticker = setInterval(async () => {
+      try { await api('action/tick', { id: h.id }); }
+      catch (e) { if (e.code !== 'offline' && state.hold === h) endHold(e.message); }
+    }, RULES.TICK_MS);
+    animateHold(h);
+  } catch (e) {
+    if (e.code === 'safe' || e.code === 'gone') state.attacks.delete(id);
+    if (state.hold === h) endHold(e.message);
+  }
+}
+$('#attack-go').onclick = () => {
+  sfx.tap();
+  if (state.hold?.type === 'recharge') return endHold();
+  const next = [...state.attacks.values()].sort((a, b) => a.ends - b.ends)[0];
+  if (next) startRecharge(next.id);
+};
+$('#attack-show').onclick = () => {
+  const next = [...state.attacks.values()].sort((a, b) => a.ends - b.ends)[0];
+  if (next && !state.hold) flyTo(next);
+};
 
 /* ---------- linking ---------- */
 function clearLinking() {
@@ -354,6 +440,7 @@ async function sync() {
     const r = await api('sync', { view: { s: b.getSouth(), w: b.getWest(), n: b.getNorth(), e: b.getEast() }, pos: geo.pos, ver: state.ver, since: state.since });
     if (state.linking) return; // fetched mid-link; the next one will have it
     state.ver = r.ver;
+    setAttacks(r.attacks || []);
     setMe(r.me);
     if (!r.same) {
       state.data = { balls: r.balls, links: r.links, fields: r.fields };
@@ -406,7 +493,7 @@ function offerAlerts() {
   if (!pushSupported() || Notification.permission === 'denied') return;
   store.set('askedAlerts', true);
   openPanel('Nearby alerts', [
-    el('p', {}, 'Get told the moment someone charges an energy ball within 1 mile, even when the game is closed.'),
+    el('p', {}, 'Get told the moment your energy ball is attacked, or someone charges one within 1 mile, even when the game is closed.'),
     button('Turn notifications on', async () => { closePanel(); await togglePush(); }, 'primary'),
     button('Not now', closePanel, 'ghost')
   ]);
@@ -508,6 +595,7 @@ async function showSettings() {
       state.me.owner ? [
         toggle('Private test world (fake location)', testWorld, (v) => { closePanel(); setTest(v); }),
         testWorld ? button('Place a rival ball here', async () => { await api('admin/dummy', { pos: geo.pos }); state.ver = ''; closePanel(); sync(); }) : null,
+        testWorld ? button('Pretend a rival attacks my newest ball', async () => { await api('admin/dummy-attack'); closePanel(); sync(); }) : null,
         testWorld ? button('Clear the test world', async () => { await api('admin/reset-test'); state.ver = ''; closePanel(); sync(); }) : null
       ] : null) : null,
     state.me.owner ? el('a', { class: 'btn', href: 'admin.html' }, 'Owner page') : null,
@@ -522,6 +610,7 @@ function showHelp() {
       'Stand at one of your balls and press LINK. Links can never cross another link.',
       'Three balls linked to each other make a field.',
       'Stand on a rival ball and hold DEACTIVATE. It takes 20 s, plus 5 s per link, and one orb.',
+      'If a rival starts on your ball you are alerted. Press RECHARGE from anywhere: if it finishes first (10 s), the attack fails.',
       'Log in daily for an orb. Seven login days earn 100 tokens for new looks.'].map((t) => el('li', {}, t))));
 }
 
@@ -589,6 +678,15 @@ async function enter() {
   if (!(await claimDaily())) offerAlerts();
   refreshHud();
   sync();
+  openedFromAlert();
+}
+
+/** Opened by tapping an attack notification: go straight to it. */
+function openedFromAlert() {
+  const params = new URLSearchParams(location.search);
+  const recharge = Number(params.get('recharge'));
+  if (params.has('recharge') || params.has('attack')) history.replaceState(null, '', location.pathname);
+  if (recharge) startRecharge(recharge);
 }
 
 /* ---------- wiring ---------- */
@@ -619,6 +717,14 @@ document.addEventListener('visibilitychange', () => {
 
 navigator.serviceWorker?.register('sw.js').catch((e) => console.warn('No service worker', e));
 navigator.serviceWorker?.addEventListener('message', (e) => {
+  const d = e.data || {};
+  if (d.type === 'attack' || d.type === 'recharge') {
+    if (testWorld && !d.test) setTest(false);
+    if (d.type === 'recharge') startRecharge(d.id);
+    else if (!!d.test === testWorld) underAttack(d);
+    scheduleSync(100);
+    return;
+  }
   if (e.data?.type === 'ball') { showAlert({ id: e.data.id, by: e.data.by, dist: e.data.dist, lat: e.data.lat, lng: e.data.lng }); state.ver = ''; scheduleSync(100); }
 });
 

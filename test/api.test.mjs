@@ -268,3 +268,57 @@ test('the test world is private to the owner', async () => {
   await ok('admin/reset-test', { t: ann.token });
   assert.equal((await ok('sync', { t: ann.token, view, sim: true })).balls.length, 0);
 });
+
+test('under attack: the owner is alerted and can recharge from anywhere', async () => {
+  const id = await createAt(ann, at(-2000, 0));
+  const ecdh = createECDH('prime256v1'); ecdh.generateKeys();
+  const auth = randomBytes(16);
+  await ok('push/subscribe', { t: ann.token, sub: { endpoint: 'https://fcm.googleapis.com/fcm/send/AnnPhone', keys: { p256dh: ecdh.getPublicKey('base64url'), auth: auth.toString('base64url') } } });
+  const view = { s: 29.27, w: -81.07, n: 29.29, e: -81.05 };
+  assert.equal((await call('action/start', { t: ann.token, type: 'recharge', ball: id })).code, 'safe', 'nothing to fight off yet');
+
+  await forgetWhere();
+  pushes.length = 0;
+  const orbs = (await ok('me', { t: bob.token })).me.orbs;
+  const attack = await ok('action/start', { t: bob.token, type: 'destroy', ball: id, pos: at(-2000, 0) });
+  for (let i = 0; i < 50 && !pushes.length; i++) await new Promise((r) => setTimeout(r, 100));
+  const sent = pushes.find((p) => p.url.endsWith('/AnnPhone'));
+  const data = JSON.parse(ece.decrypt(sent.body, { version: 'aes128gcm', privateKey: ecdh, authSecret: auth.toString('base64url') }).toString());
+  assert.deepEqual([data.type, data.id, data.leftMs], ['attack', id, 20000]);
+  assert.ok(!JSON.stringify(data).includes('Bob'), 'the alert never says who is standing there');
+
+  const seen = await ok('sync', { t: ann.token, view });
+  assert.equal(seen.attacks[0].id, id);
+  assert.ok(seen.attacks[0].leftMs > 15000);
+  assert.equal((await ok('sync', { t: ann.token, view, ver: seen.ver })).attacks.length, 1, 'also on an idle poll');
+  assert.equal((await ok('sync', { t: bob.token, view })).attacks.length, 0);
+  assert.equal((await call('action/start', { t: bob.token, type: 'recharge', ball: id })).code, 'own');
+
+  // Ann is nowhere near and sends no position at all. Bob's hold is still standing.
+  await db.prepare("DELETE FROM actions WHERE type='recharge'").run();
+  const mine = await ok('action/start', { t: ann.token, type: 'recharge', ball: id });
+  assert.equal(mine.needMs, 10000);
+  assert.equal((await call('action/finish', { t: ann.token, id: mine.id })).code, 'too_soon');
+  await db.prepare("UPDATE actions SET started_at = started_at - 10000 WHERE type='recharge'").run();
+  assert.equal((await ok('action/finish', { t: ann.token, id: mine.id })).recharged, id);
+
+  const beaten = await call('action/finish', { t: bob.token, id: attack.id, pos: at(-2000, 0) });
+  assert.equal(beaten.code, 'recharged');
+  assert.equal((await ok('me', { t: bob.token })).me.orbs, orbs, 'no orb spent');
+  assert.equal((await ok('ball', { t: ann.token, id })).ball.id, id, 'the ball survives');
+  assert.equal((await ok('sync', { t: ann.token, view })).attacks.length, 0);
+});
+
+test('the owner can rehearse an attack in the test world', async () => {
+  await ok('admin/reset-test', { t: ann.token });
+  await forgetWhere();
+  const a = await ok('action/start', { t: ann.token, sim: true, type: 'create', pos: at(0, 3000) });
+  await fastForward(10000);
+  await ok('action/finish', { t: ann.token, sim: true, id: a.id, pos: at(0, 3000) });
+  await ok('admin/dummy-attack', { t: ann.token, sim: true });
+  const s = await ok('sync', { t: ann.token, sim: true, view: { s: 29.27, w: -81.07, n: 29.29, e: -81.01 } });
+  assert.equal(s.attacks.length, 1);
+  const r = await ok('action/start', { t: ann.token, sim: true, type: 'recharge', ball: s.attacks[0].id });
+  await fastForward(10000);
+  await ok('action/finish', { t: ann.token, sim: true, id: r.id });
+});
