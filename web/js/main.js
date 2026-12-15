@@ -217,11 +217,10 @@ function ballDown(h, r) {
 }
 
 function ballSaved(h) {
-  sfx.create(); buzz([80, 40, 80, 40, 240]);
-  renderer.burst(h.lat, h.lng, '#b6ff5c', 90, 1.4);
   state.attacks.delete(h.ball);
   toast('They gave up. Your ball is saved.', 'good');
-  resetHold(h);
+  holdFull(h);
+  paintAttack();
 }
 
 function animateHold(h) {
@@ -250,34 +249,63 @@ function animateHold(h) {
   $('#main').style.setProperty('--k', h.k);
   if (h.from && geo.pos && distanceM(h.from, geo.pos) > RULES.WALK_AWAY_M && geo.pos.acc <= RULES.MAX_ACCURACY_M) return endHold('You walked away.');
   if (h.type === 'destroy' && h.meter && k >= 1) return finishHold(h);
-  if (h.type === 'create' && k >= 1.02) return finishHold(h);
+  if (h.type === 'create' && k >= 1.02) return finishHold(h); // banked at once; the hold carries on
   requestAnimationFrame(() => animateHold(h));
 }
 
 async function finishHold(h) {
   h.finishing = true;
   clearInterval(h.ticker);
-  h.stop?.();
+  if (h.type === 'destroy') h.stop?.(); // a charge keeps humming until the button is let go
   try {
     const r = await api('action/finish', { id: h.id, pos: geo.pos });
-    if (h.type === 'create') {
-      sfx.create(); buzz([80, 50, 200]);
-      renderer.burst(r.ball.lat, r.ball.lng, '#3df5ff', 90, 1.3);
-      toast(testWorld ? 'Test ball placed.' : `Energy ball online. +${r.xp} XP`, 'good');
-    } else return ballDown(h, r);
+    if (h.type !== 'create') return ballDown(h, r);
+    toast(testWorld ? 'Test ball placed.' : `Energy ball online. +${r.xp} XP`, 'good');
     setMe(r.me);
-    resetHold(h);
     state.ver = '';
     sync();
+    if (state.hold === h) holdFull(h);
   } catch (e) {
     if (e.code === 'too_soon' && (e.data.battle || e.data.needMs)) { // the owner fought back, or time was short
       if (e.data.battle) takeMeter(h, e.data.battle); else h.ms += e.data.needMs + 300;
+      if (h.released) return endHold();
       h.finishing = false;
       startTicking(h);
       return animateHold(h);
     }
     endHold(e.message);
   }
+}
+
+/** Fully charged: the hum and the glow carry on for as long as the button stays down. */
+function holdFull(h) {
+  Object.assign(h, { full: true, fullAt: performance.now(), finishing: true, id: null, k: 1, hint: 'Fully charged. Let go whenever you like.' });
+  clearInterval(h.ticker);
+  state.blockers = null;
+  h.stop?.peak();
+  buzz([80, 50, 200]);
+  $('#main').style.setProperty('--k', 1);
+  $('#main-label').textContent = 'FULL';
+  $('#main-sub').textContent = 'let go';
+  $('#hint').textContent = h.hint;
+  if (h.released) release(h);
+}
+
+/** Letting go of a full charge: the ball snaps into place. */
+function release(h) {
+  if (state.hold !== h) return;
+  sfx.create(); buzz(40);
+  renderer.burst(h.lat, h.lng, h.type === 'recharge' ? '#b6ff5c' : '#3df5ff', 40, 0.45);
+  resetHold(h);
+}
+
+/** The finger or key came off the button. */
+function letGo() {
+  const h = state.hold;
+  if (!h) return;
+  if (h.full) release(h);
+  else if (h.finishing) h.released = true; // the answer is still on its way
+  else endHold();
 }
 
 function resetHold(h) {
@@ -294,6 +322,7 @@ function resetHold(h) {
 }
 function endHold(message) {
   const h = state.hold;
+  if (h?.full) return release(h);
   if (!h || h.finishing && !message) return;
   if (h.id) api('action/cancel', { id: h.id }).catch(() => {});
   resetHold(h);
@@ -302,9 +331,9 @@ function endHold(message) {
 
 const main = $('#main');
 main.addEventListener('pointerdown', (e) => { e.preventDefault(); try { main.setPointerCapture(e.pointerId); } catch {} startHold(); });
-for (const type of ['pointerup', 'pointercancel']) main.addEventListener(type, () => { if (state.hold && !state.hold.finishing) endHold(); });
+for (const type of ['pointerup', 'pointercancel']) main.addEventListener(type, letGo);
 main.addEventListener('keydown', (e) => { if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) { e.preventDefault(); startHold(); } });
-main.addEventListener('keyup', (e) => { if (e.key === ' ' || e.key === 'Enter') endHold(); });
+main.addEventListener('keyup', (e) => { if (e.key === ' ' || e.key === 'Enter') letGo(); });
 main.addEventListener('contextmenu', (e) => e.preventDefault());
 
 /* ---------- defending ---------- */
@@ -333,27 +362,29 @@ let cameraBack = null, alarmed = false;
 function paintAttack() {
   const box = $('#attack'), h = state.hold?.type === 'recharge' ? state.hold : null;
   for (const [id, a] of state.attacks) if (Date.now() - a.seen > 30_000) state.attacks.delete(id);
-  const next = h ? state.attacks.get(h.ball) : urgent();
+  const charging = h && !h.full;
+  const next = charging ? state.attacks.get(h.ball) : urgent();
   box.hidden = !next;
-  box.classList.toggle('charging', !!h);
+  box.classList.toggle('charging', !!charging);
   if (next) {
     const d = drainedNow(next), net = next.attackers - next.defenders, energy = Math.round(100 * (1 - d / next.full));
     const left = net > 0 ? `${Math.ceil((next.full - d) / net / 1000)} s left` : 'held';
     $('#attack-title').textContent = state.attacks.size > 1 ? `${state.attacks.size} of your balls are under attack`
       : next.attackers > 1 ? `${next.attackers} players are draining your ball` : 'Your ball is under attack';
-    $('#attack-time').textContent = `${energy}% energy · ${left}${!h && state.hold ? ' · let go, then hold RECHARGE' : geo.pos ? ` · ${formatDistance(distanceM(geo.pos, next))} away` : ''}`;
+    $('#attack-time').textContent = `${energy}% energy · ${left}${!charging && state.hold ? ' · let go, then hold RECHARGE' : geo.pos ? ` · ${formatDistance(distanceM(geo.pos, next))} away` : ''}`;
     $('#attack-bar').style.width = `${energy}%`;
   }
-  // The button changes when an attack starts or ends.
-  if (!!next !== alarmed) {
-    alarmed = !!next;
+  // The button changes when an attack starts or ends. A saved ball still being held counts until release.
+  const on = !!next || !!h?.full;
+  if (on !== alarmed) {
+    alarmed = on;
     refreshHud();
-    if (!next && cameraBack && geo.pos) { // done defending: take the camera back to where it was
+    if (!on && cameraBack && geo.pos) { // done defending: take the camera back to where it was
       const zoom = cameraBack.zoom;
       state.follow = true; $('#recenter').hidden = true;
       setTimeout(() => map.easeTo({ essential: true, center: [geo.pos.lng, geo.pos.lat], zoom }), 900);
     }
-    if (!next) cameraBack = null;
+    if (!on) cameraBack = null;
   }
 }
 setInterval(() => { if (state.attacks.size || alarmed) paintAttack(); }, 250);
@@ -396,7 +427,7 @@ function clearLinking() {
   $('#linkbar').hidden = true;
 }
 
-async function startLinking(fromId) {
+async function startLinking(fromId, { again = false } = {}) {
   const { balls, links } = await api('my-balls');
   const from = balls.find((b) => b.id === fromId);
   if (!from) return problem({ message: 'Stand at one of your energy balls to link.' });
@@ -405,7 +436,7 @@ async function startLinking(fromId) {
     ...b, d: distanceM(from, b),
     crosses: state.data.links.some((l) => segmentsCross(from, b, { lat: l.alat, lng: l.alng }, { lat: l.blat, lng: l.blng }))
   })).sort((a, b) => a.crosses - b.crosses || a.d - b.d);
-  if (!others.length) return toast(`No other balls left to link. Charge another one at least ${formatDistance(RULES.SPACING_M)} away.`);
+  if (!others.length) return again ? clearLinking() : toast(`No other balls left to link. Charge another one at least ${formatDistance(RULES.SPACING_M)} away.`);
   state.linkFrom = from;
   state.others = new Map(others.map((b) => [b.id, b]));
   state.targets = new Map(others.map((b) => [b.id, b.crosses ? 'blocked' : 'ok']));
@@ -444,6 +475,7 @@ async function doLink(to) {
     setMe(r.me);
     state.ver = '';
     sync();
+    if (!state.hold) await startLinking(from.id, { again: true });
   } catch (e) { problem(e); }
   finally { state.linking = false; }
 }
@@ -762,7 +794,13 @@ $('#mine').onclick = () => { sfx.tap(); if (state.me) showMine().catch(problem);
 $('#full').onclick = () => { sfx.tap(); toggleFullscreen(); };
 
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { if (state.hold && !state.hold.finishing) endHold('Cancelled: the game left the screen.'); clearTimeout(syncTimer); return; }
+  if (document.hidden) {
+    const h = state.hold;
+    if (h?.full) release(h);
+    else if (h?.finishing) h.released = true;
+    else if (h) endHold('Cancelled: the game left the screen.');
+    clearTimeout(syncTimer); return;
+  }
   if (!session || !state.me) return;
   if (!geo.sim) startGeo();
   claimDaily().catch(() => {});

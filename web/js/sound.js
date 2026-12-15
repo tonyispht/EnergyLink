@@ -50,7 +50,7 @@ export const sfx = {
   visit: (fresh) => seq(fresh ? [659, 880, 1319] : [659, 880], 0.14, { d: 0.5, v: 0.35 })
 };
 
-/** A hum that rises while a button is held. Returns a function that stops it. */
+/** A hum that rises while a button is held, then stays level. Returns a function that stops it. */
 export function chargeHum(seconds, low = 90, high = 720) {
   if (!ctx || ctx.state !== 'running') return () => {};
   const at = ctx.currentTime;
@@ -67,8 +67,19 @@ export function chargeHum(seconds, low = 90, high = 720) {
   g.gain.setValueAtTime(0.0001, at);
   g.gain.exponentialRampToValueAtTime(0.09, at + 0.4);
   o.connect(g); o2.connect(g); g.connect(master);
-  [o, o2, lfo].forEach((x) => { x.start(at); x.stop(at + seconds + 8); });
-  return () => { try { [o, o2, lfo].forEach((x) => x.stop()); g.disconnect(); } catch {} };
+  [o, o2, lfo].forEach((x) => x.start(at)); // runs until stopped, holding its top note
+  const stop = () => { try { [o, o2, lfo].forEach((x) => x.stop()); g.disconnect(); } catch {} };
+  /** Glides to the top note now, for a charge that fills early. */
+  stop.peak = () => {
+    const now = ctx.currentTime;
+    for (const [p, v] of [[o.frequency, high], [o2.frequency, high * 2.01], [lfo.frequency, 22]]) {
+      const from = p.value;
+      p.cancelScheduledValues(now);
+      p.setValueAtTime(from, now);
+      p.linearRampToValueAtTime(v, now + 0.25);
+    }
+  };
+  return stop;
 }
 
 export const buzz = (pattern) => { if (store.get('vibrate', true) && navigator.userActivation?.hasBeenActive !== false) navigator.vibrate?.(pattern); };

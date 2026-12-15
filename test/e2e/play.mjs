@@ -90,10 +90,16 @@ try {
   await ann.page.waitForTimeout(12000);
   assert.equal(await count('balls'), 0);
   step('releasing early cancels');
-  await hold(ann, 3000); await shot(ann, '03-charging'); await ann.page.waitForTimeout(9000); await ann.page.mouse.up();
-  await ann.page.waitForTimeout(1500);
+  await hold(ann, 3000); await shot(ann, '03-charging'); await ann.page.waitForTimeout(9000);
   assert.equal(await count('balls'), 1);
-  step('10 s hold creates a ball');
+  await ann.page.waitForTimeout(9000); // well past full, still holding
+  assert.equal(await ann.page.locator('#main-label').textContent(), 'FULL');
+  await shot(ann, '03-full');
+  await ann.page.mouse.up();
+  await ann.page.waitForTimeout(1500);
+  assert.notEqual(await ann.page.locator('#main-label').textContent(), 'FULL');
+  assert.equal(await count('balls'), 1);
+  step('10 s hold creates a ball, and the button can stay held after it is full');
   await shot(ann, '04-ball');
 
   await moveTo(ann, east(420));
@@ -112,6 +118,8 @@ try {
     await shot(ann, `link-${++links}-shot`);
     for (let i = 0; await ann.page.locator('#cinema').isVisible(); i++) { await shot(ann, `link-${links}-frame-${i}`); await ann.page.waitForTimeout(250); }
     await ann.page.waitForTimeout(1200);
+    // Back to the link options while there is still a ball to link to.
+    if (links === 1) { await ann.page.locator('#linkbar').waitFor(); await shot(ann, 'link-again'); await ann.page.locator('#linkcancel').click(); }
   };
   await link(north(0));
   await link(east(420));

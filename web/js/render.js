@@ -156,6 +156,7 @@ export function createRenderer(canvas, world) {
     const good = me.acc <= RULES.MAX_ACCURACY_M, color = good ? '#3df5ff' : '#ffb03a';
     g.fillStyle = color; g.globalAlpha = 0.09; g.beginPath(); g.arc(p.x, p.y, Math.min(accR, 2000), 0, TAU); g.fill(); g.globalAlpha = 1;
     ring(p.x, p.y, Math.min(accR, 2000), color, 1.2, 0.6);
+    if (world.holding()?.type === 'create') return;
     const bob = Math.sin(t / 420) * 2.5;
     dot(p.x, p.y, 34 + 3 * Math.sin(t / 300), color, 0.55);
     ring(p.x, p.y, 22, color, 1.5, 0.8, t / 600, t / 600 + 4.2);
@@ -223,21 +224,84 @@ export function createRenderer(canvas, world) {
   }
 
   /* ---------- effects ---------- */
+  // Everything here stays within REACH pixels of the ball, so the charge reads as one object.
+  const REACH = 58;
+  const noise = (n) => { const x = Math.sin(n * 127.1) * 43758.5453; return x - Math.floor(x); };
+
+  /** A jagged spark skating around the ball's surface. */
+  function arc(p, radius, start, sweep, seed, color) {
+    g.beginPath();
+    for (let i = 0; i <= 8; i++) {
+      const a = start + (sweep * i) / 8, r = radius + (i % 8 ? (noise(seed + i) - 0.5) * 13 : 0);
+      g[i ? 'lineTo' : 'moveTo'](p.x + Math.cos(a) * r, p.y + Math.sin(a) * r);
+    }
+    g.strokeStyle = color; g.lineWidth = 3.5; g.globalAlpha = 0.55; g.stroke();
+    g.strokeStyle = '#fff'; g.lineWidth = 1.2; g.globalAlpha = 0.95; g.stroke();
+    g.globalAlpha = 1;
+  }
+
   function hold(t, to) {
     const h = world.holding();
     if (!h) return;
     const p = to(h.lat, h.lng), k = h.k ?? Math.min(1, (performance.now() - h.start) / h.ms);
     const filling = h.type !== 'destroy';
     const color = h.type === 'create' ? '#3df5ff' : h.type === 'recharge' ? '#b6ff5c' : '#ff4f6d';
-    const r = filling ? 14 + k * 62 : 80 - k * 55;
-    dot(p.x, p.y, r * (1.2 + 0.08 * Math.sin(t / 50)), color, 0.45 + k * 0.5);
-    ring(p.x, p.y, r + 10, '#fff', 4, 0.9, -Math.PI / 2, -Math.PI / 2 + TAU * k);
-    for (let i = 0; i < (low ? 6 : 26); i++) { // particles streaming inwards (or outwards when draining)
-      const phase = (t / 700 + i * 0.618) % 1;
-      const d = (filling ? 1 - phase : phase) * (90 + 40 * k);
-      const a = i * 2.39996 + t / 2000;
-      dot(p.x + Math.cos(a) * d, p.y + Math.sin(a) * d, 4 + 4 * k, color, 1 - d / 140);
+    const power = filling ? k : 1 - k; // how much energy is in the ball right now
+    const beat = Math.sin(t / (h.full ? 75 : 140 - 90 * k));
+    const core = (9 + 17 * power) * (1 + (h.full ? 0.09 : 0.06) * beat);
+    g.lineCap = 'round';
+
+    dot(p.x, p.y, Math.min(REACH, core * 2.3), color, 0.45 + 0.4 * power);
+
+    // Ripples squeezing into the ball while it fills, breaking away while it drains.
+    for (let i = 0; i < (low ? 1 : 3); i++) {
+      const phase = (t / (h.full ? 650 : 900 - 350 * k) + i / 3) % 1;
+      const out = h.full || !filling ? phase : 1 - phase;
+      ring(p.x, p.y, core + out * (REACH - core), color, 1 + 1.5 * (1 - out), (1 - out) * 0.6);
     }
+
+    // Motes spiralling in (or out), each dragging a short tail.
+    for (let i = 0; i < (low ? 6 : 18); i++) {
+      const phase = (t / (800 - 300 * k) + i * 0.618) % 1;
+      for (let tail = 0; tail < (low ? 1 : 4); tail++) {
+        const q = Math.max(0, phase - tail * 0.045);
+        const d = core * 0.7 + (filling ? 1 - q : q) * (REACH - core * 0.7);
+        const a = i * 2.39996 + q * (filling ? 2.6 : -2.6) + t / 1700;
+        dot(p.x + Math.cos(a) * d, p.y + Math.sin(a) * d, 5.5 - tail, color, (filling ? Math.min(1, q * 2.5) : 1 - q) * (1 - tail * 0.23));
+      }
+    }
+
+    // The ball itself, with a white-hot heart.
+    dot(p.x, p.y, core * 1.45, color);
+    dot(p.x, p.y, core * (0.55 + 0.3 * power) * (1 + 0.1 * Math.sin(t / 31)), '#fff', 0.95);
+    ring(p.x, p.y, core, color, 2, 0.9);
+
+    const jump = Math.floor(t / 65); // sparks jump to a new shape a few times a second
+    for (let i = 0; i < 1 + Math.round(power * (low ? 2 : 4)); i++)
+      arc(p, core + 3, noise(jump + i * 7.7) * TAU, 0.8 + noise(jump * 1.3 + i) * 1.2, jump * 10 + i * 31, color);
+
+    if (h.full) { // full: three orbits lock around the ball and keep spinning
+      for (let i = 0; i < 3; i++) {
+        g.save(); g.translate(p.x, p.y); g.rotate(t / 900 + (i * Math.PI) / 3);
+        g.strokeStyle = color; g.lineWidth = 1.4; g.globalAlpha = 0.75;
+        g.beginPath(); g.ellipse(0, 0, 44, 15, 0, 0, TAU); g.stroke();
+        g.restore(); g.globalAlpha = 1;
+        const turn = t / 900 + (i * Math.PI) / 3, a = t / 210 + i * 2.1;
+        const x = Math.cos(a) * 44, y = Math.sin(a) * 15;
+        dot(p.x + x * Math.cos(turn) - y * Math.sin(turn), p.y + x * Math.sin(turn) + y * Math.cos(turn), 8, '#fff');
+      }
+      const flash = (performance.now() - h.fullAt) / 450;
+      if (flash < 1) {
+        dot(p.x, p.y, REACH * (0.6 + 0.6 * flash), '#fff', 1 - flash);
+        ring(p.x, p.y, core + flash * 40, '#fff', 5 * (1 - flash), 1 - flash);
+      }
+    } else { // the charge gauge hugs the ball
+      ring(p.x, p.y, 46, color, 3, 0.2);
+      ring(p.x, p.y, 46, '#fff', 3, 0.95, -Math.PI / 2, -Math.PI / 2 + TAU * k);
+      const tip = -Math.PI / 2 + TAU * k;
+      dot(p.x + Math.cos(tip) * 46, p.y + Math.sin(tip) * 46, 10, color);
+    }
+    g.lineCap = 'butt';
   }
 
   function burst(lat, lng, color, n = 60, size = 1) {
